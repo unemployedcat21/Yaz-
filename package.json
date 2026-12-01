@@ -15,9 +15,7 @@
     "dev": "node --watch src/server.js",
     "cli": "node src/cli.js",
     "test": "node --test \"tests/**/*.test.js\"",
-    "build:dict": "node scripts/build-wordlist.mjs",
-    "eval": "node scripts/eval.mjs",
-    "feedback:to-fixtures": "node scripts/feedback-to-fixtures.mjs"
+    "build:dict": "node scripts/build-wordlist.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
