@@ -1,0 +1,30 @@
+{
+  "name": "yazi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Yazı — local Azerbaijani writing checker (spelling, punctuation, grammar, style)",
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "bin": {
+    "yazi": "./src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "cli": "node src/cli.js",
+    "test": "node --test \"tests/**/*.test.js\"",
+    "build:dict": "node scripts/build-wordlist.mjs",
+    "eval": "node scripts/eval.mjs",
+    "feedback:to-fixtures": "node scripts/feedback-to-fixtures.mjs"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "js-yaml": "^4.1.0"
+  },
+  "devDependencies": {
+    "hyparquet": "^1.17.0"
+  }
+}

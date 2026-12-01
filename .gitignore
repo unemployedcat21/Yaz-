@@ -1,0 +1,18 @@
+node_modules/
+.env
+npm-debug.log*
+
+# Personal + generated data (never commit)
+/dictionary.txt
+/config.json
+/feedback/*.jsonl
+/dict/az.aff
+/dict/az.dic
+/dict/az-wordlist.txt
+/dict/azleks-cache.json
+/dict/style-ignore.json
+/dict/*.source-*.parquet
+
+# scratch
+/scratch/
+*.log
