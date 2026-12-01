@@ -54,6 +54,23 @@ export function isAzWord(s) {
   return true;
 }
 
+/**
+ * Does the word contain any letter that is NOT in the Azerbaijani Latin
+ * alphabet? Hyphens, apostrophes and digits are ignored.
+ *
+ * Used to skip foreign-script words (Cyrillic, Arabic, CJK) instead of
+ * flagging them — an Azerbaijani checker has nothing useful to say about them.
+ * Note this is deliberately different from `isAzWord`, which rejects joiners.
+ */
+export function hasForeignLetters(s) {
+  if (!s) return false;
+  for (const ch of s) {
+    if (!/\p{L}/u.test(ch)) continue;
+    if (!AZ_LOWER_SET.has(azLower(ch))) return true;
+  }
+  return false;
+}
+
 /** Uppercase with Azerbaijani rules: i -> İ, ı -> I. */
 export function azUpper(s) {
   if (typeof s !== 'string') return '';
