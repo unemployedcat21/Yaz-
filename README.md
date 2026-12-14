@@ -3,11 +3,12 @@
 Local-first Azerbaijani (Latin script) writing checker: a destination you paste
 text into, **not** a browser extension. Single user, no accounts, no telemetry.
 
-> **Status: partially built (steps 1–2 of 9).**
-> The core issue model, merger, Unicode/casing layer, and the complete offline
-> spelling stack (layers A/B/C) are implemented and tested (60 tests passing).
-> The rule engine, web UI, LLM layers, feedback loop, CLI, and optional
-> AZLEKS/LanguageTool adapters are **not yet written** — see
+> **Status: partially built (steps 1–4 of 9, plus the AZLEKS half of 8).**
+> The core issue model, merger, Unicode/casing layer, the complete offline
+> spelling stack (layers A/B/C), the strict punctuation rule layer, a simple
+> web UI, and a background AZLEKS lookup are implemented and tested
+> (89 tests passing). The LLM layers, feedback loop, CLI, and LanguageTool
+> adapter are **not yet written** — see
 > [What is not built yet](#what-is-not-built-yet). This file describes only
 > what actually runs today.
 
@@ -18,8 +19,12 @@ text into, **not** a browser extension. Single user, no accounts, no telemetry.
 ```bash
 npm install
 npm run build:dict     # downloads the dictionaries, builds dict/az-wordlist.txt
-npm test               # 60 tests
+npm test               # 89 tests
+npm start              # web UI at http://127.0.0.1:7317
 ```
+
+Without `build:dict` the server still runs on the bundled 600-word core list
+and says so in the UI; spelling coverage is then very limited.
 
 ### Core (`src/core/`)
 
@@ -66,6 +71,44 @@ Two deliberate engineering decisions, both measured:
    `Set` cost ~450 MB RSS; the buffer + `Uint32Array` index costs **132 MB**
    with **2.7 µs** lookups. Measured on the target class of machine.
 
+### Punctuation rules (`src/layers/rules.js`, step 3)
+
+Strict and deterministic — no dictionary, no network, no guessing:
+
+- space before punctuation, missing space after punctuation, double spaces,
+  repeated punctuation (a legit `...` ellipsis is preserved)
+- sentence-start capitalisation with Azerbaijani casing (`i→İ`, `ı→I`);
+  decimals, initials and abbreviations are not sentence boundaries
+- comma placement (before `amma`/`lakin`/`çünki`…, after openers like
+  `məsələn`) and the missing final period are **suggestions, never errors**
+
+Each rule can be toggled via `RULES_*` env vars (see `src/core/config.js`).
+
+### Web UI (`src/server.js`, `public/`, step 4)
+
+Built for one older writer working on a book: big text, one **Yoxla**
+button, issue cards with **Qəbul et / Rədd et**, autosave to `localStorage`.
+Vanilla HTML/CSS/JS, no build step, no external assets — light enough for a
+low-end laptop. `POST /api/check` is the instant local result;
+`POST /api/enrich` is a separate background call (below).
+
+### AZLEKS lookup (`src/enrich/`, half of step 8)
+
+The local check **never waits for the network**. After the instant result
+renders, unknown words the local layer could not fix (max 5 per check) are
+sent to AZLEKS in the background and the list updates when it answers:
+
+- persistent cache (`dict/azleks-cache.json`) — repeat words are instant
+  and offline; identical concurrent lookups dedupe to one request
+- one request at a time, ≥ 2 s apart (robots.txt crawl-delay), 5 s timeout;
+  any failure silently keeps the local result
+- verified live 2026-12-14: `GET https://azleks.az/dictionary?search=<word>`
+  lists headwords as `h3.bash-soz`; a misspelling returns near headwords
+- the UI toggle turns it off per check; `AZLEKS_LOOKUP=false` disables it
+  server-side. It sits behind the provider interface in `src/enrich/enrich.js`,
+  so a future lightweight local model can replace it without touching the
+  check pipeline.
+
 ### False-positive control
 
 Because Azerbaijani is agglutinative, a headword list never contains every
@@ -102,22 +145,18 @@ git-ignored because they are large and reproducible.
 
 ## What is not built yet
 
-Being explicit, because the repo currently stops at step 2 of 9:
+Being explicit, because the repo currently stops at step 4 of 9
+(plus the AZLEKS half of step 8):
 
-- **3. Rule engine + punctuation rules** — `rules/az-rules.yml`,
-  `rules/az-punctuation.yml`, `rules/TODO-verify.md`. Not started.
-- **4. Web UI** — no `src/server.js`, no `public/`. Not started.
 - **5. LLM layers** — grammar, style, LLM punctuation pass, verifier pass,
   rewrite pane. Not started.
 - **6. Feedback loop** — `feedback/*.jsonl`, `scripts/feedback-to-fixtures.mjs`,
   `scripts/eval.mjs`, `tests/fixtures/`. Not started (the `eval` and
   `feedback:to-fixtures` npm scripts therefore do not run yet).
 - **7. CLI** — `src/cli.js`, pre-commit hook. Not started.
-- **8. AZLEKS lookup + LanguageTool adapter** — not started. The
-  `azleks.az/robots.txt` was fetched and read: `User-agent: *` has no
-  `Disallow`, and `Crawl-delay: 2` is set for Bingbot/Yandex. Any future
-  implementation must honour a 2 s default delay, one request at a time,
-  5 lookups per check, a 5 s timeout, and a persistent cache.
+- **8. LanguageTool adapter** — not started (AZLEKS lookup is built, see
+  above). Note LanguageTool ships no Azerbaijani rule set, so this may
+  never be worth building.
 - **9. README** — this file; setup instructions for the remaining pieces will
   be added with them.
 
@@ -133,7 +172,8 @@ consumes them yet beyond the spelling layer.
    Windows 11 setup is `npm install` and nothing else.
 2. **The dictionary is a generated artefact, not source.** `dictionary.txt` is
    git-ignored and append-only; generated data never goes into it.
-3. **Spelling is the only layer allowed to be an `error`; names may be wrong.**
+3. **Spelling and deterministic punctuation may be `error`; judgement calls
+   (commas, final period) are only ever `suggestion`. Names may be wrong.**
    A capitalised word we cannot match is assumed to be a name rather than a
    misspelling. This trades recall for precision, which is the right trade for
    a tool that must not cry wolf.
@@ -151,8 +191,9 @@ consumes them yet beyond the spelling layer.
   proper nouns are the gap. `dictionary.txt` is the answer for your own names.
 - No inline checking in Gmail, Docs or Slack — this is a paste-in destination
   by design.
-- Comma checking is partly judgement; it is not implemented yet, and when it is
-  it must default to `suggestion`, never `error`.
+- Comma checking is partly judgement; the implemented comma rules therefore
+  default to `suggestion`, never `error`, and only cover safe cases
+  (conjunctions and sentence openers), not full Azerbaijani comma grammar.
 
 ## Configuration
 
@@ -167,7 +208,7 @@ Dictionary data keeps its own licenses (MPL-2.0 / MIT, see
 ## Development
 
 ```bash
-npm test                          # 60 tests, no network
+npm test                          # 89 tests, no network (AZLEKS mocked)
 npm run build:dict                # (re)build the word list
 npm run build:dict -- --offline   # rebuild from cached downloads
 ```
