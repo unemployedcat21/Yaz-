@@ -16,3 +16,10 @@ npm-debug.log*
 # scratch
 /scratch/
 *.log
+
+# Generated web/PWA/Android build output (scripts/build-web.mjs, Capacitor)
+/public/icons/*.png
+/public/lib/
+/dist-web/
+/android/
+/ios/

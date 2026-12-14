@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Yazı — yazı yoxlayıcısı</title>
+<meta name="description" content="Azərbaycan dili üçün şəxsi yazı yoxlayıcısı">
+<meta name="theme-color" content="#6e3cc0">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,6 +18,20 @@
     <p class="subtitle">Azərbaycan dili üçün yazı yoxlayıcısı</p>
     <p id="status" class="status" role="status"></p>
   </header>
+
+  <div id="install-box" class="install" hidden>
+    <p><strong>Yazını proqram kimi quraşdırın</strong> — iş masasında və ya
+    telefonda öz pəncərəsində açılacaq.</p>
+    <button id="install" class="primary" type="button">Quraşdır</button>
+    <button id="install-how" type="button">Necə quraşdırılır?</button>
+    <div id="install-steps" hidden>
+      <p><strong>Windows (Edge və ya Chrome):</strong> ünvan sətrinin sağındakı
+      quraşdırma işarəsinə basın, yaxud menyudan (⋯ və ya ⋮)
+      «Proqramlar → Bu saytı proqram kimi quraşdır» seçin.</p>
+      <p><strong>Android (Chrome):</strong> menyudan (⋮) «Proqramı quraşdır»
+      və ya «Ana ekrana əlavə et» seçin.</p>
+    </div>
+  </div>
 
   <div id="dict-warning" class="warning" hidden>
     <strong>Diqqət:</strong> tam lüğət hələ qurulmayıb, ona görə yazılış

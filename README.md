@@ -7,8 +7,10 @@ text into, **not** a browser extension. Single user, no accounts, no telemetry.
 > The core issue model, merger, Unicode/casing layer, the complete offline
 > spelling stack (layers A/B/C), the strict punctuation rule layer, a simple
 > web UI, and a background AZLEKS lookup are implemented and tested
-> (89 tests passing). The LLM layers, feedback loop, CLI, and LanguageTool
-> adapter are **not yet written** — see
+> (98 tests passing). The UI is now also an installable PWA (Windows +
+> Android first, see [Platforms](#platforms-windows--android-first)), with
+> an Android debug APK built by GitHub Actions. The LLM layers, feedback
+> loop, CLI, and LanguageTool adapter are **not yet written** — see
 > [What is not built yet](#what-is-not-built-yet). This file describes only
 > what actually runs today.
 
@@ -19,8 +21,8 @@ text into, **not** a browser extension. Single user, no accounts, no telemetry.
 ```bash
 npm install
 npm run build:dict     # downloads the dictionaries, builds dict/az-wordlist.txt
-npm test               # 89 tests
-npm start              # web UI at http://127.0.0.1:7317
+npm test               # 98 tests
+npm start              # web UI at http://127.0.0.1:7317 (build:web runs first)
 ```
 
 Without `build:dict` the server still runs on the bundled 600-word core list
@@ -88,9 +90,11 @@ Each rule can be toggled via `RULES_*` env vars (see `src/core/config.js`).
 
 Built for one older writer working on a book: big text, one **Yoxla**
 button, issue cards with **Qəbul et / Rədd et**, autosave to `localStorage`.
-Vanilla HTML/CSS/JS, no build step, no external assets — light enough for a
-low-end laptop. `POST /api/check` is the instant local result;
-`POST /api/enrich` is a separate background call (below).
+Vanilla HTML/CSS/JS, no external assets — light enough for a low-end
+laptop. `POST /api/check` is the instant local result; `POST /api/enrich`
+is a separate background call (below). `npm run build:web` (automatic on
+`npm start`) generates the PWA icons and the on-device client checker —
+generated files only, nothing binary is committed.
 
 ### AZLEKS lookup (`src/enrich/`, half of step 8)
 
@@ -108,6 +112,47 @@ sent to AZLEKS in the background and the list updates when it answers:
   server-side. It sits behind the provider interface in `src/enrich/enrich.js`,
   so a future lightweight local model can replace it without touching the
   check pipeline.
+
+### Platforms: Windows + Android first
+
+One codebase, no Electron, no native build tools on the laptop. The
+honest split everywhere: **full check (spelling + rules + AZLEKS) needs
+the Node server; without it, the installed app still runs the strict
+punctuation rules on-device** and the UI says plainly that spelling and
+AZLEKS were not checked. Spelling is never faked offline — the wordlist
+is too big to ship in the shell today.
+
+**Windows (the target laptop).** Two ways, both free:
+1. Local server: `npm install`, `npm run build:dict` once, `npm start`,
+   open `http://127.0.0.1:7317` — full check.
+2. Install as an app: in Edge or Chrome, use the install icon in the
+   address bar (or ⋯/⋮ menu → Apps → *Install this site as an app*), or
+   the **Quraşdır** button in the UI when the browser offers it. The PWA
+   opens in its own window, caches the shell for offline opening, and
+   falls back to on-device punctuation rules when the server is not
+   running. Note: browsers only offer PWA install from `localhost` or
+   HTTPS, so install it while the local server is up.
+
+**Android.** `.github/workflows/android.yml` builds a **debug APK** in
+GitHub Actions (manual dispatch, or pushes touching the UI/engine):
+installs deps, runs tests, `build:web`, generates the Capacitor Android
+project fresh (never committed), installs the Yazı launcher icons, runs
+`gradlew assembleDebug`, and uploads `yazi-debug-apk` as a workflow
+artifact. Download the artifact, unzip, and sideload `app-debug.apk`
+(Android will ask to allow installs from that source). This is a
+debug-signed sideload build, **not** a Play Store release — that needs a
+signing keystore and a paid developer account. The APK bundles the same
+web UI; with no server reachable it does the on-device punctuation check
+and autosaves locally. Pointing it at a home server for full spelling is
+future work. Android Chrome can also install the PWA directly (⋮ →
+*Install app*), same offline behaviour.
+
+**Mac / iOS / others, later.** The PWA already installs on macOS
+(Chrome/Edge) and iOS (Safari → Share → *Add to Home Screen*) with the
+same offline shell; they are simply not the current focus. A native iOS
+app is blocked by Apple's $99/year developer fee (zero-budget rule), so
+iOS stays PWA until that changes. No Tauri/Electron desktop build is
+planned unless the PWA proves limiting.
 
 ### False-positive control
 
@@ -194,6 +239,8 @@ consumes them yet beyond the spelling layer.
 - Comma checking is partly judgement; the implemented comma rules therefore
   default to `suggestion`, never `error`, and only cover safe cases
   (conjunctions and sentence openers), not full Azerbaijani comma grammar.
+- The installed PWA / Android APK without a reachable server checks
+  punctuation only. Full spelling + AZLEKS need the Node server.
 
 ## Configuration
 
@@ -208,7 +255,14 @@ Dictionary data keeps its own licenses (MPL-2.0 / MIT, see
 ## Development
 
 ```bash
-npm test                          # 89 tests, no network (AZLEKS mocked)
+npm test                          # 98 tests, no network (AZLEKS mocked)
 npm run build:dict                # (re)build the word list
 npm run build:dict -- --offline   # rebuild from cached downloads
+npm run build:web                 # PWA icons + client checker + dist-web/
+npm run android:sync              # build:web + cap sync (needs android/ first:
+                                  # npm run android:add, or let CI do it)
 ```
+
+Android APKs are built by GitHub Actions (`.github/workflows/android.yml`,
+manual dispatch or relevant pushes) and downloaded from the run's
+`yazi-debug-apk` artifact — no Android Studio needed locally.

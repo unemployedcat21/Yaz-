@@ -1,7 +1,7 @@
 // src/server.js
 //
 // Step 4: the simple web UI server. Deliberately boring and light —
-// express + vanilla HTML/CSS/JS, no build step, no external assets — so it
+// express + vanilla HTML/CSS/JS, no external assets — so it
 // runs happily on a low-end laptop (target: Acer Aspire 3, 8 GB RAM).
 //
 //   GET  /            the page (public/)
@@ -97,6 +97,17 @@ export function createApp({ config = getConfig(), checker = buildChecker(config)
     maxAge: '1h',
     setHeaders(res, filePath) {
       if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+      if (filePath.endsWith('sw.js')) {
+        // The service worker must never be served stale, and it controls
+        // the whole origin so the installed PWA shell works offline.
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Service-Worker-Allowed', '/');
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+      }
+      if (filePath.endsWith('.webmanifest')) {
+        res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+      }
     },
   }));
 
