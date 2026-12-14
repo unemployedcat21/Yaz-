@@ -20,6 +20,7 @@
 
 import { azLower, iterateWords, isApostropheChar, nfc, hasForeignLetters } from '../core/unicode.js';
 import { createIssue } from '../core/issue.js';
+import { autoProtectedSpans } from '../core/protected.js';
 import { restoreMatches, isPlainTyped, matchCaseOf } from '../spell/restore.js';
 import { isMorphologicallyValid } from '../spell/morphology.js';
 
@@ -192,24 +193,9 @@ function suggestFor(word, dict, tryChars) {
   return cacheSet(key, { suggestions: [], confidence: 0.4, reason: 'none' });
 }
 
-/**
- * Spans that no spelling check should ever look at: URLs and e-mail addresses.
- * (Markdown/code protection is the Markdown extractor's job; this is the
- * plain-text safety net that also protects the web UI's text box.)
- * @param {string} text
- * @returns {Array<{start:number,end:number}>}
- */
-export function autoProtectedSpans(text) {
-  const spans = [];
-  if (!text) return spans;
-  for (const m of text.matchAll(/[a-z][a-z0-9+.-]*:\/\/[^\s<>()"']+/giu)) {
-    spans.push({ start: m.index, end: m.index + m[0].length });
-  }
-  for (const m of text.matchAll(/[^\s@<>()"',;]+@[^\s@<>()"',;]+\.[a-z]{2,}/giu)) {
-    spans.push({ start: m.index, end: m.index + m[0].length });
-  }
-  return spans;
-}
+// URL/e-mail protection lives in core/protected.js (shared with the
+// browser bundle); re-exported here for existing imports.
+export { autoProtectedSpans };
 
 /**
  * Check spelling.

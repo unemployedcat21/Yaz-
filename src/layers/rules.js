@@ -17,7 +17,7 @@
 
 import { azCapitalize, azLower, iterateWords } from '../core/unicode.js';
 import { createIssue } from '../core/issue.js';
-import { autoProtectedSpans } from './spelling.js';
+import { autoProtectedSpans } from '../core/protected.js';
 
 export const RULE_DEFAULTS = Object.freeze({
   enabled: true,

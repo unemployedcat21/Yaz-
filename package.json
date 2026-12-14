@@ -11,11 +11,16 @@
     "yazi": "./src/cli.js"
   },
   "scripts": {
+    "prestart": "node scripts/build-web.mjs",
     "start": "node src/server.js",
+    "predev": "node scripts/build-web.mjs",
     "dev": "node --watch src/server.js",
     "cli": "node src/cli.js",
     "test": "node --test \"tests/**/*.test.js\"",
-    "build:dict": "node scripts/build-wordlist.mjs"
+    "build:dict": "node scripts/build-wordlist.mjs",
+    "build:web": "node scripts/build-web.mjs",
+    "android:add": "npm run build:web && cap add android",
+    "android:sync": "npm run build:web && cap sync android"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
@@ -23,6 +28,9 @@
     "js-yaml": "^4.1.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
     "hyparquet": "^1.17.0"
   }
 }

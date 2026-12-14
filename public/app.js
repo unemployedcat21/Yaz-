@@ -1,4 +1,5 @@
-// Yazı UI logic — vanilla JS, no build step.
+// Yazı UI logic — vanilla JS, no framework. build:web only generates the
+// PWA icons and copies the rules-only client checker into public/lib/.
 // Flow: Yoxla -> instant local result renders -> AZLEKS enrichment (if the
 // toggle is on) updates the list when it returns. The writer never waits
 // for the network to see their results.
@@ -10,6 +11,8 @@ const els = {
   azleks: $('azleks'), saved: $('saved'), words: $('words'),
   message: $('message'), issues: $('issues'),
   status: $('status'), warning: $('dict-warning'),
+  installBox: $('install-box'), install: $('install'),
+  installHow: $('install-how'), installSteps: $('install-steps'),
 };
 const STORAGE_KEY = 'yazi-text-v1';
 const TOGGLE_KEY = 'yazi-azleks-v1';
@@ -49,6 +52,7 @@ function restore() {
 async function loadStatus() {
   try {
     const res = await fetch('/api/status');
+    if (!res.ok) throw new Error(`status ${res.status}`);
     const data = await res.json();
     els.status.textContent = data.network?.label === 'Local only'
       ? 'Yalnız bu kompüterdə işləyir'
@@ -59,7 +63,11 @@ async function loadStatus() {
       els.azleks.disabled = true;
     }
   } catch {
-    els.status.textContent = '';
+    // Installed PWA / Android shell with no server reachable: punctuation
+    // rules still run on-device, spelling + AZLEKS honestly do not.
+    els.status.textContent = 'Serverə qoşulmaq olmadı — yalnız durğu işarələri bu cihazda yoxlanılır';
+    els.azleks.checked = false;
+    els.azleks.disabled = true;
   }
 }
 
@@ -220,7 +228,9 @@ els.check.addEventListener('click', async () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(5000),
     });
+    if (!res.ok) throw new Error(`check ${res.status}`);
     const data = await res.json();
     checkedText = data.text;
     if (els.text.value !== data.text) els.text.value = data.text; // NFC
@@ -232,7 +242,21 @@ els.check.addEventListener('click', async () => {
       enrich(data.text, data.issues, token);
     }
   } catch {
-    els.message.textContent = 'Yoxlama alınmadı. Proqram işləyirmi?';
+    // No server (installed PWA offline, Android shell): run the strict
+    // punctuation rules on-device and say plainly that spelling/AZLEKS
+    // were not checked. Never fake a full check.
+    try {
+      const { checkRulesOnly } = await import('./lib/client-check.js');
+      const data = checkRulesOnly(text);
+      checkedText = data.text;
+      if (els.text.value !== data.text) els.text.value = data.text; // NFC
+      issues = data.issues;
+      render(issues.length === 0
+        ? 'Durğu işarələrində səhv tapılmadı. (Server yoxdur — yazılış və AZLEKS yoxlanılmadı.)'
+        : `${issues.length} durğu təklifi tapıldı. (Server yoxdur — yazılış və AZLEKS yoxlanılmadı.)`);
+    } catch {
+      els.message.textContent = 'Yoxlama alınmadı. Proqram işləyirmi?';
+    }
   } finally {
     els.check.disabled = false;
   }
@@ -245,3 +269,42 @@ els.azleks.addEventListener('change', () => {
 
 restore();
 loadStatus();
+
+// --- PWA: offline shell + install prompt -----------------------------------
+// Registration is best-effort: file://, the Android WebView and older
+// browsers simply skip it and the page works as before.
+if ('serviceWorker' in navigator
+  && (location.protocol === 'https:' || location.hostname === 'localhost'
+    || location.hostname === '127.0.0.1')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => { /* shell stays online-only */ });
+}
+
+const isInstalled = window.matchMedia?.('(display-mode: standalone)').matches
+  || window.navigator.standalone === true;
+let deferredInstall = null;
+
+if (!isInstalled) {
+  // Show the box even without beforeinstallprompt: the "Necə quraşdırılır?"
+  // instructions cover Windows Edge/Chrome and Android Chrome menus.
+  els.installBox.hidden = false;
+  els.install.hidden = true; // until the browser offers a real prompt
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    deferredInstall = event;
+    els.install.hidden = false;
+  });
+  els.install.addEventListener('click', async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    const choice = await deferredInstall.userChoice.catch(() => null);
+    deferredInstall = null;
+    els.install.hidden = true;
+    if (choice?.outcome === 'accepted') els.installBox.hidden = true;
+  });
+  els.installHow.addEventListener('click', () => {
+    els.installSteps.hidden = !els.installSteps.hidden;
+  });
+  window.addEventListener('appinstalled', () => {
+    els.installBox.hidden = true;
+  });
+}
