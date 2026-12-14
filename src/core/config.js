@@ -28,6 +28,7 @@ export const PATHS = {
   azleksCache: path.join(ROOT, 'dict', 'azleks-cache.json'),
   wordlist: path.join(ROOT, 'dict', 'az-wordlist.txt'),
   wordFreq: path.join(ROOT, 'dict', 'az-wordfreq.tsv'),
+  coreWords: path.join(ROOT, 'dict', 'core-words.txt'),
   config: path.join(ROOT, 'config.json'),
   hunspellAff: path.join(ROOT, 'dict', 'az.aff'),
   hunspellDic: path.join(ROOT, 'dict', 'az.dic'),
@@ -116,7 +117,7 @@ export function getConfig(overrides = {}) {
   const mode = MODES.includes(overrides.mode) ? overrides.mode : MODES.includes(local.mode) ? local.mode : MODES.includes(env.DEFAULT_MODE) ? env.DEFAULT_MODE : 'email';
   const pickiness = PICKINESS.includes(overrides.pickiness) ? overrides.pickiness : PICKINESS.includes(local.pickiness) ? local.pickiness : PICKINESS.includes(env.DEFAULT_PICKINESS) ? env.DEFAULT_PICKINESS : 'normal';
 
-  const azleksEnv = bool(env.AZLEKS_LOOKUP, false);
+  const azleksEnv = bool(env.AZLEKS_LOOKUP, true); // on by default; UI toggle + env can disable
   const azleksEnabled = overrides.azleks === true ? true : overrides.azleks === false ? false : azleksEnv;
 
   const languageToolUrl = String(env.LANGUAGETOOL_URL ?? '').trim();
@@ -136,6 +137,10 @@ export function getConfig(overrides = {}) {
     },
     azleks: {
       enabled: azleksEnabled,
+      // Politeness defaults from azleks.az/robots.txt (see README): one
+      // request at a time, >= 2 s apart. Enrichment runs in the background,
+      // so this never delays the local check result.
+      concurrency: Math.max(1, Math.min(2, num(env.AZLEKS_CONCURRENCY, 1))),
       minDelayMs: num(env.AZLEKS_MIN_DELAY_MS, 2000),
       timeoutMs: num(env.AZLEKS_TIMEOUT_MS, 5000),
       maxPerCheck: num(env.AZLEKS_MAX_PER_CHECK, 5),
@@ -146,6 +151,16 @@ export function getConfig(overrides = {}) {
       enabled: Boolean(languageToolUrl) && overrides.languageTool !== false,
       url: languageToolUrl,
       lang: String(env.LANGUAGETOOL_LANG ?? 'az').trim(),
+    },
+    rules: {
+      enabled: overrides.rules !== false && bool(env.RULES_ENABLED, true),
+      spaceBefore: bool(env.RULES_SPACE_BEFORE, true),
+      spaceAfter: bool(env.RULES_SPACE_AFTER, true),
+      doubleSpace: bool(env.RULES_DOUBLE_SPACE, true),
+      repeated: bool(env.RULES_REPEATED_PUNCTUATION, true),
+      capitalization: bool(env.RULES_CAPITALIZATION, true),
+      finalPeriod: bool(env.RULES_FINAL_PERIOD, true),
+      comma: bool(env.RULES_COMMA_SUGGESTIONS, true),
     },
     mode,
     pickiness,

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yazı — yazı yoxlayıcısı</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Yazı</h1>
+    <p class="subtitle">Azərbaycan dili üçün yazı yoxlayıcısı</p>
+    <p id="status" class="status" role="status"></p>
+  </header>
+
+  <div id="dict-warning" class="warning" hidden>
+    <strong>Diqqət:</strong> tam lüğət hələ qurulmayıb, ona görə yazılış
+    yoxlaması kiçik ehtiyat siyahı ilə işləyir. Tam siyahı üçün bir dəfə
+    <code>npm run build:dict</code> əmrini işlədin.
+  </div>
+
+  <label class="text-label" for="text">Mətninizi bura yazın və ya yapışdırın</label>
+  <textarea id="text" rows="14" spellcheck="false"
+    placeholder="Məsələn: Salam , dünya.bu gün hava çox gözəldir"></textarea>
+
+  <div class="toolbar">
+    <button id="check" class="primary" type="button">Yoxla</button>
+    <button id="accept-all" type="button" hidden>Hamısını qəbul et</button>
+    <label class="toggle">
+      <input id="azleks" type="checkbox" checked>
+      AZLEKS lüğəti ilə də yoxla
+    </label>
+    <span id="saved" class="saved" aria-live="polite"></span>
+    <span id="words" class="words"></span>
+  </div>
+
+  <p id="message" class="message" role="status" aria-live="polite"></p>
+  <section id="issues" aria-label="Tapılan səhvlər"></section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
