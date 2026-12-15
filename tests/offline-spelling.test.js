@@ -107,3 +107,50 @@ test('without a dictionary the client check stays honestly rules-only', () => {
   const degraded = checkOnDevice('Kitabxna.', { dictionary: null });
   assert.equal(degraded.mode, 'rules-only');
 });
+
+// --- regression: phone said "server yoxdur, sözləri düzəltmədi" -------------
+// Root causes fixed: (1) the Android shell probed /api/check first even
+// though no server exists there; (2) a service worker registered inside
+// Capacitor could serve the previous APK's shell from cache after an
+// update, hiding the new offline spelling entirely.
+
+test('dist-web ships the dictionary asset the client fetches', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const { buildWeb } = await import('../scripts/build-web.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yazi-offline-'));
+  try {
+    const publicDir = path.join(tmp, 'public');
+    const distDir = path.join(tmp, 'dist-web');
+    fs.cpSync(path.join(ROOT, 'public'), publicDir, { recursive: true });
+    const { dictWords, dictBytes } = buildWeb({ root: ROOT, publicDir, distDir });
+    assert.ok(dictWords > 70000 && dictBytes > 100000);
+    const asset = path.join(distDir, 'dict', 'az-compact.txt');
+    assert.ok(fs.existsSync(asset), 'dict/az-compact.txt must be in dist-web');
+    assert.ok(fs.existsSync(path.join(distDir, 'lib', 'client-check.js')));
+    assert.ok(fs.existsSync(path.join(distDir, 'lib', 'spell', 'compact-dict.js')));
+    // Static-only simulation: no /api at all, dictionary from the asset,
+    // spelling issues must come out of the on-device checker.
+    const { CompactDictionary } = await import('../src/spell/compact-dict.js');
+    const dict = new CompactDictionary(fs.readFileSync(asset, 'utf8'));
+    const result = checkOnDevice('Kitabxna və gorushdum.', { dictionary: dict });
+    assert.equal(result.mode, 'on-device');
+    const originals = result.issues.filter((i) => i.type === 'spelling')
+      .map((i) => i.original);
+    assert.ok(originals.includes('Kitabxna') && originals.includes('gorushdum'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('native shell skips the server probe and kills stale SW caches', async () => {
+  const fs = await import('node:fs');
+  const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  assert.match(app, /isNativePlatform/);
+  assert.match(app, /if \(IS_NATIVE\) \{\s*\/\/ Android app: no server exists/);
+  assert.match(app, /getRegistrations\(\)/); // unregister old SW in native
+  assert.match(app, /dictError/); // dictionary failure reason is surfaced
+  const sw = fs.readFileSync(path.join(ROOT, 'public', 'sw.js'), 'utf8');
+  assert.match(sw, /yazi-shell-v4/);
+  assert.match(sw, /isCode \? refresh/); // code assets network-first
+});

@@ -49,6 +49,12 @@ const els = {
   popoverTo: $('popover-to'), popoverWhy: $('popover-why'),
   popoverAlts: $('popover-alts'), popoverFix: $('popover-fix'),
   popoverIgnore: $('popover-ignore'), popoverAdd: $('popover-add'),
+  bubbleSettings: $('bubble-settings'),
+  bubbleAccessibility: $('bubble-accessibility'),
+  bubbleOverlay: $('bubble-overlay'),
+  bubbleRefresh: $('bubble-refresh'),
+  bubbleAccessibilityStatus: $('bubble-accessibility-status'),
+  bubbleOverlayStatus: $('bubble-overlay-status'),
 };
 
 const STORAGE_KEY = 'yazi-text-v1';
@@ -66,6 +72,11 @@ let debounceTimer = null;
 let offlineMode = false;
 let offlineSpelling = false; // compact dictionary loaded and used
 let dictPromise = null; // lazy one-time dictionary load
+let dictError = null; // why the dictionary failed, shown to the user
+// Inside the Android app there is no server at all. Trying /api/check
+// first only wastes time (and Capacitor's local server answers unknown
+// paths itself), so native goes straight to the on-device checker.
+const IS_NATIVE = globalThis.Capacitor?.isNativePlatform?.() === true;
 let personalWords = new Set(); // user's own words, never flagged
 
 const grandpa = () => els.grandpa.checked;
@@ -185,7 +196,7 @@ function offlineNote() {
   if (!offlineMode) return '';
   return offlineSpelling
     ? ' (Server yoxdur — yoxlama bu cihazda aparıldı, yalnız AZLEKS yoxlanılmadı.)'
-    : ' (Server yoxdur — lüğət yüklənmədi, yazılış və AZLEKS yoxlanılmadı.)';
+    : ` (Server yoxdur — lüğət yüklənmədi${dictError ? `: ${dictError}` : ''}. Yazılış və AZLEKS yoxlanılmadı.)`;
 }
 
 function renderMessage(note) {
@@ -355,6 +366,50 @@ async function enrich(text, localIssues, token) {
   }
 }
 
+/** Load the compact dictionary once; failures keep their reason. */
+function loadDictionary() {
+  if (!dictPromise) {
+    dictPromise = (async () => {
+      const { CompactDictionary } = await import('./lib/spell/compact-dict.js');
+      const res = await fetch('./dict/az-compact.txt');
+      if (!res.ok) throw new Error(`lüğət faylı tapılmadı (${res.status})`);
+      const dict = new CompactDictionary(await res.text());
+      if (dict.size === 0) throw new Error('lüğət faylı boşdur');
+      dictError = null;
+      return dict;
+    })().catch((err) => {
+      dictError = err?.message || 'naməlum xəta';
+      dictPromise = null; // allow a retry on the next check
+      return null;
+    });
+  }
+  return dictPromise;
+}
+
+/** Spelling + punctuation + style on this device, no server involved. */
+async function runOnDeviceCheck(text, token) {
+  try {
+    const { checkOnDevice } = await import('./lib/client-check.js');
+    if (!dictPromise) {
+      renderMessage('Lüğət yüklənir, yazılış da bu cihazda yoxlanılacaq…');
+    }
+    const dictionary = await loadDictionary();
+    if (token !== checkToken || els.text.value !== text) return;
+    const data = checkOnDevice(text, { dictionary, personalWords });
+    offlineMode = true;
+    offlineSpelling = data.mode === 'on-device';
+    if (data.text !== text) els.text.value = data.text;
+    checkedText = data.text;
+    issues = filterPersonal(filterIgnored(data.text, data.issues, ignoredKeys));
+    activeVisible = -1;
+    renderAll();
+  } catch (err) {
+    if (token === checkToken) {
+      renderMessage(`Yoxlama alınmadı: ${err?.message || 'naməlum xəta'}`);
+    }
+  }
+}
+
 async function runCheck() {
   const text = els.text.value;
   const token = ++checkToken;
@@ -364,6 +419,11 @@ async function runCheck() {
     activeVisible = -1;
     closePopover();
     renderAll();
+    return;
+  }
+  if (IS_NATIVE) {
+    // Android app: no server exists, never probe for one.
+    await runOnDeviceCheck(text, token);
     return;
   }
   try {
@@ -377,8 +437,8 @@ async function runCheck() {
     const data = await res.json();
     if (token !== checkToken || els.text.value !== text) return; // stale
     offlineMode = false;
+    offlineSpelling = false;
     if (data.text !== text) {
-      // NFC normalisation changed the text: adopt it, keep the caret.
       const caret = els.text.selectionStart;
       els.text.value = data.text;
       els.text.setSelectionRange(
@@ -394,42 +454,7 @@ async function runCheck() {
     }
   } catch {
     if (token !== checkToken || els.text.value !== text) return;
-    // No server: spelling + punctuation + style on-device with the
-    // compact dictionary, labelled honestly. The dictionary asset is
-    // lazy-loaded once (~0.5 MB, service-worker cached afterwards);
-    // while it loads we say so, and if it fails we degrade to
-    // punctuation + style and say that too.
-    try {
-      const { checkOnDevice } = await import('./lib/client-check.js');
-      if (!dictPromise) {
-        renderMessage('Lüğət yüklənir, yazılış da bu cihazda yoxlanılacaq…');
-        dictPromise = (async () => {
-          const [{ CompactDictionary }] = await Promise.all([
-            import('./lib/spell/compact-dict.js'),
-          ]);
-          const res = await fetch('./dict/az-compact.txt');
-          if (!res.ok) throw new Error(`dict ${res.status}`);
-          const dict = new CompactDictionary(await res.text());
-          if (dict.size === 0) throw new Error('dict empty');
-          return dict;
-        })().catch(() => null);
-      }
-      const dictionary = await dictPromise;
-      if (!dictionary) dictPromise = null; // allow a retry on the next check
-      if (token !== checkToken || els.text.value !== text) return;
-      const data = checkOnDevice(text, { dictionary, personalWords });
-      offlineMode = true;
-      offlineSpelling = data.mode === 'on-device';
-      if (data.text !== text) els.text.value = data.text;
-      checkedText = data.text;
-      issues = filterPersonal(filterIgnored(data.text, data.issues, ignoredKeys));
-      activeVisible = -1;
-      renderAll();
-    } catch {
-      if (token === checkToken) {
-        renderMessage('Yoxlama alınmadı. Proqram işləyirmi?');
-      }
-    }
+    await runOnDeviceCheck(text, token);
   }
 }
 
@@ -541,6 +566,16 @@ window.addEventListener('resize', syncBackdrop);
 // --- status, restore, first check ---------------------------------------------------
 
 async function loadStatus() {
+  if (IS_NATIVE) {
+    els.azleks.checked = false;
+    els.azleks.disabled = true;
+    els.status.textContent = 'Bu cihazda işləyir — server lazım deyil. Lüğət yüklənir…';
+    const dict = await loadDictionary();
+    els.status.textContent = dict
+      ? `Bu cihazda işləyir — ${dict.size.toLocaleString('az')} sözlük lüğət hazırdır, internet lazım deyil`
+      : `Lüğət yüklənmədi: ${dictError}. Yazılış yoxlanılmayacaq.`;
+    return;
+  }
   try {
     const res = await fetch('/api/status');
     if (!res.ok) throw new Error(`status ${res.status}`);
@@ -575,12 +610,53 @@ function restore() {
   renderMessage();
 }
 
+// --- cross-app bubble settings (Android native only) -----------------------
+async function refreshBubbleStatus() {
+  const plugin = globalThis.Capacitor?.Plugins?.YaziBubble;
+  if (!IS_NATIVE || !plugin) return;
+  els.bubbleSettings.hidden = false;
+  try {
+    const status = await plugin.getStatus();
+    els.bubbleAccessibilityStatus.textContent = status.accessibility
+      ? '✅ açıqdır' : '❌ bağlıdır';
+    els.bubbleOverlayStatus.textContent = status.overlay
+      ? '✅ açıqdır' : '❌ bağlıdır';
+  } catch {
+    els.bubbleAccessibilityStatus.textContent = 'bilinmədi';
+    els.bubbleOverlayStatus.textContent = 'bilinmədi';
+  }
+}
+els.bubbleAccessibility?.addEventListener('click', () => {
+  globalThis.Capacitor?.Plugins?.YaziBubble?.openAccessibilitySettings();
+});
+els.bubbleOverlay?.addEventListener('click', () => {
+  globalThis.Capacitor?.Plugins?.YaziBubble?.openOverlaySettings();
+});
+els.bubbleRefresh?.addEventListener('click', refreshBubbleStatus);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshBubbleStatus();
+});
+
 restore();
 loadStatus();
+refreshBubbleStatus();
 if (els.text.value.trim()) scheduleCheck(300);
 
 // --- PWA: offline shell + install prompt -----------------------------------------
-if ('serviceWorker' in navigator
+if (IS_NATIVE && 'serviceWorker' in navigator) {
+  // The APK already bundles every asset. A service worker here only
+  // risks serving the PREVIOUS app version's shell from cache after an
+  // update (exactly how offline spelling once appeared "missing"), so
+  // unregister any old one and drop its caches.
+  navigator.serviceWorker.getRegistrations()
+    .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+    .catch(() => {});
+  if ('caches' in window) {
+    caches.keys()
+      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+      .catch(() => {});
+  }
+} else if ('serviceWorker' in navigator
   && (location.protocol === 'https:' || location.hostname === 'localhost'
     || location.hostname === '127.0.0.1')) {
   navigator.serviceWorker.register('./sw.js').catch(() => { /* shell stays online-only */ });

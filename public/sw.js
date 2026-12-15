@@ -9,7 +9,7 @@
 
 'use strict';
 
-const CACHE = 'yazi-shell-v3';
+const CACHE = 'yazi-shell-v4';
 const SHELL = [
   './',
   './index.html',
@@ -68,7 +68,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets: cache first, refresh in the background.
+  // Code assets (JS/CSS/HTML): network first so an updated app never
+  // runs yesterday's shell; cache is only the offline fallback.
+  // Heavy stable assets (dictionary, icons): cache first + refresh.
+  const isCode = /\.(?:js|css|html|webmanifest)$/.test(url.pathname);
   event.respondWith(
     caches.match(request).then((cached) => {
       const refresh = fetch(request)
@@ -80,7 +83,7 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => cached);
-      return cached || refresh;
+      return isCode ? refresh.then((res) => res || cached) : (cached || refresh);
     }),
   );
 });
