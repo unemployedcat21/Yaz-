@@ -10,6 +10,11 @@
 //   AndroidManifest.xml     -> SYSTEM_ALERT_WINDOW permission +
 //                              accessibility service declaration
 //   MainActivity.java       -> register the YaziBubble Capacitor plugin
+//   app/build.gradle        -> stable debug signing (committed throwaway
+//                              debug keystore, see android-native/README.md)
+//                              + versionCode from GITHUB_RUN_NUMBER, so
+//                              every CI APK installs over the previous one
+//                              instead of "App not installed"
 //
 // It runs automatically through Capacitor's own package.json hooks
 // ("capacitor:sync:after" / "capacitor:copy:after"), so the CI workflow
@@ -40,6 +45,62 @@ const SERVICE_SNIPPET = `
         </service>
 `;
 
+export const DEBUG_KEYSTORE_B64 = 'debug.keystore.b64';
+export const DEBUG_KEYSTORE_FILE = 'yazi-debug.keystore';
+
+// Every CI runner used to generate a fresh debug keystore, so each APK
+// was signed with a different key and Android refused to install it over
+// the previous build ("App not installed"). The committed keystore is a
+// throwaway DEBUG-ONLY key (password "android", like every Android debug
+// key) so sideload builds share one stable signature. Never use it for
+// a release / Play Store build. See android-native/README.md.
+const SIGNING_SNIPPET = `    // Yazı stable debug signing (patched by scripts/patch-android.mjs)
+    signingConfigs {
+        debug {
+            storeFile file('${DEBUG_KEYSTORE_FILE}')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+            storeType 'PKCS12'
+        }
+    }
+`;
+
+// versionCode must grow every build or Android treats the APK as the
+// same/older version. CI: GITHUB_RUN_NUMBER. Local: minutes since epoch
+// (fits versionCode's 2.1e9 cap, always increasing).
+export function resolveVersionCode(env = process.env, now = Date.now()) {
+  const run = Number.parseInt(env.GITHUB_RUN_NUMBER ?? '', 10);
+  if (Number.isInteger(run) && run > 0) return run;
+  return Math.floor(now / 60000);
+}
+
+export function patchBuildGradle(gradle, versionCode) {
+  let out = gradle;
+  if (!/versionCode\s+\d+/.test(out) || !/versionName\s+"[^"]*"/.test(out)) {
+    throw new Error('patch-android: app/build.gradle-da versionCode/versionName tapılmadı');
+  }
+  out = out
+    .replace(/versionCode\s+\d+/, `versionCode ${versionCode}`)
+    .replace(/versionName\s+"[^"]*"/, `versionName "1.0.${versionCode}"`);
+  if (!out.includes('Yazı stable debug signing')) {
+    if (!out.includes('    buildTypes {')) {
+      throw new Error('patch-android: app/build.gradle-da buildTypes tapılmadı');
+    }
+    out = out.replace('    buildTypes {', `${SIGNING_SNIPPET}    buildTypes {`);
+  }
+  if (!out.includes('signingConfig signingConfigs.debug')) {
+    out = out.replace(
+      '    buildTypes {\n',
+      '    buildTypes {\n'
+      + '        debug {\n'
+      + '            signingConfig signingConfigs.debug\n'
+      + '        }\n',
+    );
+  }
+  return out;
+}
+
 function copyTree(from, to, copied) {
   if (!fs.existsSync(from)) return;
   fs.mkdirSync(to, { recursive: true });
@@ -54,7 +115,9 @@ function copyTree(from, to, copied) {
   }
 }
 
-export function patchAndroid({ root = ROOT, log = console.log } = {}) {
+export function patchAndroid({
+  root = ROOT, log = console.log, env = process.env, now = Date.now(),
+} = {}) {
   const mainDir = path.join(root, 'android', 'app', 'src', 'main');
   if (!fs.existsSync(mainDir)) {
     log('patch-android — android/ yoxdur, keçilir (web-only checkout).');
@@ -111,10 +174,52 @@ export function patchAndroid({ root = ROOT, log = console.log } = {}) {
     }
   }
 
+  // Stable debug signing + growing versionCode (install-over fix).
+  // Fail loudly here rather than shipping another uninstallable APK.
+  const appDir = path.join(root, 'android', 'app');
+  const gradlePath = path.join(appDir, 'build.gradle');
+  if (!fs.existsSync(gradlePath)) {
+    throw new Error('patch-android: android/app/build.gradle tapılmadı');
+  }
+  const b64Path = path.join(nativeDir, DEBUG_KEYSTORE_B64);
+  const keystore = Buffer.from(
+    fs.readFileSync(b64Path, 'utf8').replace(/\s+/g, ''), 'base64');
+  // PKCS12 is an ASN.1 SEQUENCE: first byte 0x30. Anything else means the
+  // committed base64 is corrupt — stop the build instead of signing junk.
+  if (keystore.length < 512 || keystore[0] !== 0x30) {
+    throw new Error('patch-android: debug keystore base64 korruptdur');
+  }
+  const keystorePath = path.join(appDir, DEBUG_KEYSTORE_FILE);
+  const keystoreChanged = !fs.existsSync(keystorePath)
+    || !fs.readFileSync(keystorePath).equals(keystore);
+  if (keystoreChanged) fs.writeFileSync(keystorePath, keystore);
+
+  const versionCode = resolveVersionCode(env, now);
+  const gradleBefore = fs.readFileSync(gradlePath, 'utf8');
+  const gradleAfter = patchBuildGradle(gradleBefore, versionCode);
+  const gradleChanged = gradleAfter !== gradleBefore;
+  if (gradleChanged) fs.writeFileSync(gradlePath, gradleAfter, 'utf8');
+  // Self-check: prove the patch really landed before Gradle runs.
+  const verify = fs.readFileSync(gradlePath, 'utf8');
+  if (!verify.includes('signingConfig signingConfigs.debug')
+    || !verify.includes(`versionCode ${versionCode}`)
+    || !fs.existsSync(keystorePath)) {
+    throw new Error('patch-android: signing/version patch yoxlamadan keçmədi');
+  }
+
   log(`patch-android — bubble native kodu salındı (${copied.length} fayl`
     + `${manifestChanged ? ', manifest yeniləndi' : ''}`
-    + `${activityChanged ? ', MainActivity yeniləndi' : ''}).`);
-  return { patched: true, copied: copied.length, manifestChanged, activityChanged };
+    + `${activityChanged ? ', MainActivity yeniləndi' : ''}`
+    + `, stabil debug imza + versionCode ${versionCode}).`);
+  return {
+    patched: true,
+    copied: copied.length,
+    manifestChanged,
+    activityChanged,
+    gradleChanged,
+    keystoreChanged,
+    versionCode,
+  };
 }
 
 const isMain = process.argv[1]

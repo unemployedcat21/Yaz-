@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { patchAndroid } from '../scripts/patch-android.mjs';
+import {
+  patchAndroid, patchBuildGradle, resolveVersionCode,
+} from '../scripts/patch-android.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -27,6 +29,26 @@ function fixtureAndroid(tmp) {
     path.join(main, 'java', 'az', 'yazi', 'app', 'MainActivity.java'),
     'package az.yazi.app;\n\nimport com.getcapacitor.BridgeActivity;\n\n'
     + 'public class MainActivity extends BridgeActivity {}\n');
+  // Shaped like the real Capacitor 7 app/build.gradle template.
+  fs.writeFileSync(path.join(tmp, 'android', 'app', 'build.gradle'), `apply plugin: 'com.android.application'
+
+android {
+    namespace "az.yazi.app"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "az.yazi.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0"
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}
+`);
   fs.cpSync(path.join(ROOT, 'android-native'), path.join(tmp, 'android-native'),
     { recursive: true });
   return main;
@@ -105,4 +127,66 @@ test('native checker reads the same dictionary asset and skips passwords', () =>
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   assert.match(html, /Başqa proqramlarda bubble/);
   assert.match(html, /mətn heç yerə göndərilmir/);
+});
+
+test('stable debug signing + versionCode land in build.gradle, idempotent', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yazi-signing-'));
+  try {
+    fixtureAndroid(tmp);
+    const env = { GITHUB_RUN_NUMBER: '42' };
+    const first = patchAndroid({ root: tmp, log: () => {}, env });
+    assert.equal(first.versionCode, 42);
+    assert.equal(first.gradleChanged, true);
+    assert.equal(first.keystoreChanged, true);
+
+    const gradlePath = path.join(tmp, 'android', 'app', 'build.gradle');
+    const gradle = fs.readFileSync(gradlePath, 'utf8');
+    assert.match(gradle, /versionCode 42/);
+    assert.match(gradle, /versionName "1\.0\.42"/);
+    assert.match(gradle, /signingConfigs \{/);
+    assert.match(gradle, /storeFile file\('yazi-debug\.keystore'\)/);
+    assert.match(gradle, /keyAlias 'androiddebugkey'/);
+    assert.match(gradle, /storeType 'PKCS12'/);
+    assert.match(gradle, /debug \{\s+signingConfig signingConfigs\.debug/);
+    assert.match(gradle, /applicationId "az\.yazi\.app"/);
+
+    // Keystore decoded byte-for-byte from the committed base64.
+    const committed = Buffer.from(
+      fs.readFileSync(path.join(ROOT, 'android-native', 'debug.keystore.b64'), 'utf8')
+        .replace(/\s+/g, ''), 'base64');
+    const decoded = fs.readFileSync(
+      path.join(tmp, 'android', 'app', 'yazi-debug.keystore'));
+    assert.ok(decoded.equals(committed));
+    assert.equal(decoded[0], 0x30); // PKCS12 ASN.1 SEQUENCE
+
+    // Same run number again: nothing changes, no duplicate blocks.
+    const second = patchAndroid({ root: tmp, log: () => {}, env });
+    assert.equal(second.gradleChanged, false);
+    assert.equal(second.keystoreChanged, false);
+    const again = fs.readFileSync(gradlePath, 'utf8');
+    assert.equal(again, gradle);
+    assert.equal((again.match(/signingConfigs \{/g) || []).length, 1);
+
+    // Next CI build: only the version moves, signature stays stable.
+    const third = patchAndroid({
+      root: tmp, log: () => {}, env: { GITHUB_RUN_NUMBER: '43' },
+    });
+    assert.equal(third.versionCode, 43);
+    const bumped = fs.readFileSync(gradlePath, 'utf8');
+    assert.match(bumped, /versionCode 43/);
+    assert.equal((bumped.match(/signingConfigs \{/g) || []).length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('resolveVersionCode: CI run number wins, local falls back to time', () => {
+  assert.equal(resolveVersionCode({ GITHUB_RUN_NUMBER: '7' }, 0), 7);
+  assert.equal(resolveVersionCode({}, 60000 * 12345), 12345);
+  assert.equal(resolveVersionCode({ GITHUB_RUN_NUMBER: 'junk' }, 60000 * 9), 9);
+  assert.equal(resolveVersionCode({ GITHUB_RUN_NUMBER: '0' }, 60000 * 9), 9);
+});
+
+test('patchBuildGradle refuses a gradle file it does not understand', () => {
+  assert.throws(() => patchBuildGradle('android {}', 5), /versionCode/);
 });

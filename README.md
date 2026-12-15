@@ -188,10 +188,22 @@ GitHub Actions (manual dispatch, or pushes touching the UI/engine):
 installs deps, runs tests, `build:web`, generates the Capacitor Android
 project fresh (never committed), installs the Yazı launcher icons, runs
 `gradlew assembleDebug`, and uploads `yazi-debug-apk` as a workflow
-artifact. Download the artifact, unzip, and sideload `app-debug.apk`
-(Android will ask to allow installs from that source). This is a
-debug-signed sideload build, **not** a Play Store release — that needs a
-signing keystore and a paid developer account. The APK bundles the same
+artifact. Download the artifact, unzip it, and sideload the
+`app-debug.apk` inside (Android will ask to allow installs from that
+source). This is a debug-signed sideload build, **not** a Play Store
+release — that needs a private release keystore and a paid developer
+account. Debug builds are signed with one stable throwaway debug key
+(`android-native/debug.keystore.b64`, see `android-native/README.md`)
+and `versionCode` grows with every CI run, so newer APKs install over
+older ones.
+
+**Quraşdırma (Android):** Actions səhifəsindən `yazi-debug-apk`
+artifact-ini endirin, zip-i açın və içindəki `app-debug.apk`-nı
+quraşdırın. Stabil imzalı ilk build-dən əvvəl köhnə Yazı-nı **bir dəfə
+silin** (köhnə build-lər hər dəfə fərqli açarla imzalanırdı, ona görə
+üstünə quraşdırılmırdı — «App not installed» xətası bundan idi). Ondan
+sonra yeni build-lər köhnənin üstünə normal quraşdırılır, silmək lazım
+deyil. The APK bundles the same
 web UI plus the compact dictionary; with no server reachable it does
 the full on-device check (spelling + punctuation + style) and autosaves
 locally — no server needed for spelling anymore. Android Chrome can also install the PWA directly (⋮ →
