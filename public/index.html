@@ -71,6 +71,31 @@
   </div>
 
   <p id="message" class="message" role="status" aria-live="polite"></p>
+
+  <section id="bubble-settings" class="bubble-settings" hidden>
+    <h2>Başqa proqramlarda bubble</h2>
+    <p>WhatsApp, Telegram və başqa proqramlarda yazarkən Yazı dairəsi
+    çıxır, səhvləri göstərir və bir toxunuşla düzəldir. Yoxlama tamamilə
+    bu cihazda aparılır: mətn heç yerə göndərilmir, yadda saxlanılmır,
+    parol sahələri oxunmur. Bunun üçün Android-də iki icazə lazımdır:</p>
+    <ol>
+      <li>
+        <strong>Əlçatanlıq (Accessibility) xidməti</strong> —
+        <span id="bubble-accessibility-status">yoxlanılır…</span>
+        <button id="bubble-accessibility" type="button">Ayarları aç</button>
+        <br>Açılan siyahıda «Yazı — başqa proqramlarda yoxlama» seçib yandırın.
+      </li>
+      <li>
+        <strong>Başqa proqramların üzərində göstərmək</strong> —
+        <span id="bubble-overlay-status">yoxlanılır…</span>
+        <button id="bubble-overlay" type="button">Ayarları aç</button>
+      </li>
+    </ol>
+    <p>Xiaomi/MIUI telefonda əlavə olaraq: Ayarlar → Proqramlar → Yazı →
+    «Avtomatik başlatma»nı yandırın və batareya məhdudiyyətini
+    «Məhdudiyyət yoxdur» edin, yoxsa sistem bubble-ı bağlaya bilər.</p>
+    <button id="bubble-refresh" type="button">Vəziyyəti yenilə</button>
+  </section>
 </main>
 
 <button id="bubble" class="bubble" type="button"

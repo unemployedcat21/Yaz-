@@ -238,6 +238,34 @@ git-ignored because they are large and reproducible.
 
 ---
 
+## Başqa proqramlarda bubble (Android)
+
+WhatsApp, Telegram və başqa proqramlarda yazarkən Yazı dairəsi çıxır,
+səhvlərin sayını göstərir, toxunanda təkliflər paneli açılır və
+«Düzəlt» düyməsi mətni yerində düzəldir. Yoxlama tamamilə telefonda
+aparılır (eyni kompakt lüğət, server/internet yoxdur): mətn heç yerə
+göndərilmir, yadda saxlanılmır, parol sahələri oxunmur. Yalnız fokusda
+olan yazı sahəsi oxunur.
+
+Quraşdırma (bir dəfə, app-ın içindəki «Başqa proqramlarda bubble»
+bölməsində düymələr var):
+
+1. **Əlçatanlıq (Accessibility):** «Ayarları aç» → siyahıda
+   «Yazı — başqa proqramlarda yoxlama» → yandırın.
+2. **Başqa proqramların üzərində göstərmək:** «Ayarları aç» →
+   Yazı üçün icazəni yandırın.
+3. **Xiaomi/MIUI:** əlavə olaraq Ayarlar → Proqramlar → Yazı →
+   «Avtomatik başlatma»nı yandırın və batareya məhdudiyyətini
+   «Məhdudiyyət yoxdur» edin, yoxsa sistem xidməti bağlaya bilər.
+
+Texniki qeyd: Android layihəsi CI-da hər dəfə yenidən generasiya
+olunur; native kod `android-native/` qovluğundadır və
+`scripts/patch-android.mjs` onu Capacitor hook-ları
+(`capacitor:sync:after`) ilə avtomatik salır — workflow faylını
+dəyişmək lazım deyil. Native yoxlayıcı Java ilə yazılıb (Capacitor
+şablonunda Kotlin yoxdur) və eyni `dict/az-compact.txt` lüğətini oxuyur.
+
+
 ## What is not built yet
 
 Being explicit, because the repo currently stops at step 4 of 9

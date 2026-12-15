@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="yazi_accessibility_description">Yazı başqa proqramlarda yazdığınız mətni bu cihazda yoxlayır və düzəliş təkliflərini üzən dairə ilə göstərir. Mətn heç yerə göndərilmir və yadda saxlanılmır. Parol sahələri oxunmur.</string>
+    <string name="yazi_bubble_label">Yazı — başqa proqramlarda yoxlama</string>
+</resources>

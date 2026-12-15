@@ -20,7 +20,9 @@
     "build:dict": "node scripts/build-wordlist.mjs",
     "build:web": "node scripts/build-web.mjs",
     "android:add": "npm run build:web && cap add android",
-    "android:sync": "npm run build:web && cap sync android"
+    "android:sync": "npm run build:web && cap sync android",
+    "capacitor:sync:after": "node scripts/patch-android.mjs",
+    "capacitor:copy:after": "node scripts/patch-android.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

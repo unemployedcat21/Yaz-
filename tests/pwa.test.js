@@ -43,7 +43,7 @@ test('index.html links manifest, theme colour and install UI', () => {
 
 test('service worker caches the shell and never the API', () => {
   const sw = read('public/sw.js');
-  assert.match(sw, /yazi-shell-v3/);
+  assert.match(sw, /yazi-shell-v4/);
   for (const asset of ['./index.html', './app.js', './editor-core.js',
     './lib/client-check.js', './lib/layers/rules.js',
     './lib/layers/style.js', './lib/layers/spelling.js',
