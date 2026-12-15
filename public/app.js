@@ -1,25 +1,76 @@
-// Yazı UI logic — vanilla JS, no framework. build:web only generates the
-// PWA icons and copies the rules-only client checker into public/lib/.
-// Flow: Yoxla -> instant local result renders -> AZLEKS enrichment (if the
-// toggle is on) updates the list when it returns. The writer never waits
-// for the network to see their results.
-'use strict';
+// Yazı UI — Grammarly-style live editor, vanilla JS, no framework.
+//
+// How it works:
+//   * A transparent-text <textarea> sits over a highlight backdrop with
+//     identical font metrics. Typing/caret/selection belong to the
+//     textarea (stable on Android); the backdrop only paints wavy
+//     underlines, so re-rendering highlights never moves the caret.
+//   * Checking is live: ~750 ms after typing stops. Local result renders
+//     immediately; AZLEKS enrichment updates in the background and stale
+//     replies (text changed meanwhile) are discarded.
+//   * Colours: red spelling, yellow punctuation/grammar, blue style,
+//     purple clarity. Grandpa mode: big font, red + yellow only.
+//   * No server (PWA offline / Android shell): punctuation + style rules
+//     run on-device via lib/client-check.js and the UI says plainly that
+//     spelling/AZLEKS were not checked. Nothing is faked.
+
+import {
+  acceptAllSafe,
+  applyFix,
+  buildSegments,
+  colorForIssue,
+  COLOR_LABEL_AZ,
+  filterIgnored,
+  groupIssues,
+  ignoreKey,
+  isSafeAutoFix,
+  issueIndexAtOffset,
+  stepIssueIndex,
+  visibleIssues,
+} from './editor-core.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  text: $('text'), check: $('check'), acceptAll: $('accept-all'),
-  azleks: $('azleks'), saved: $('saved'), words: $('words'),
-  message: $('message'), issues: $('issues'),
+  text: $('text'), backdropInner: $('backdrop-inner'),
+  recheck: $('recheck'), grandpa: $('grandpa'), azleks: $('azleks'),
+  saved: $('saved'), words: $('words'), message: $('message'),
   status: $('status'), warning: $('dict-warning'),
   installBox: $('install-box'), install: $('install'),
   installHow: $('install-how'), installSteps: $('install-steps'),
+  bubble: $('bubble'), bubbleBadge: $('bubble-badge'),
+  panel: $('panel'), panelTitle: $('panel-title'), panelClose: $('panel-close'),
+  panelGroups: $('panel-groups'), panelEmpty: $('panel-empty'),
+  acceptAll: $('accept-all'), prevIssue: $('prev-issue'), nextIssue: $('next-issue'),
+  popover: $('popover'), popoverDot: $('popover-dot'),
+  popoverTitle: $('popover-title'), popoverClose: $('popover-close'),
+  popoverFrom: $('popover-from'), popoverArrow: $('popover-arrow'),
+  popoverTo: $('popover-to'), popoverWhy: $('popover-why'),
+  popoverAlts: $('popover-alts'), popoverFix: $('popover-fix'),
+  popoverIgnore: $('popover-ignore'),
 };
+
 const STORAGE_KEY = 'yazi-text-v1';
 const TOGGLE_KEY = 'yazi-azleks-v1';
+const GRANDPA_KEY = 'yazi-grandpa-v1';
+const DEBOUNCE_MS = 750;
 
-let checkedText = null; // exact text the current issues belong to
-let issues = [];
-let enrichToken = 0; // discards stale enrichment replies
+let issues = []; // all issues for checkedText, ignored ones filtered out
+let checkedText = null;
+let activeVisible = -1; // index into visibleIssues()
+let ignoredKeys = new Set();
+let checkToken = 0;
+let debounceTimer = null;
+let offlineMode = false;
+
+const grandpa = () => els.grandpa.checked;
+const visible = () => visibleIssues(issues, { grandpa: grandpa() });
+
+function displayOriginal(issue) {
+  // A clarity issue spans a whole sentence; cards show its start only.
+  return issue.original.length > 90
+    ? `${issue.original.slice(0, 90)}…`
+    : issue.original;
+}
 
 function wordCount(text) {
   const m = text.trim().match(/\S+/g);
@@ -40,14 +91,398 @@ function autosave() {
   refreshMeta();
 }
 
-function restore() {
-  try {
-    els.text.value = localStorage.getItem(STORAGE_KEY) || '';
-    const toggle = localStorage.getItem(TOGGLE_KEY);
-    if (toggle !== null) els.azleks.checked = toggle === '1';
-  } catch { /* private mode etc. — start empty */ }
-  refreshMeta();
+// --- backdrop rendering ------------------------------------------------------
+
+function syncBackdrop() {
+  // Match the textarea's text width exactly (scrollbar included) so line
+  // wrapping in the backdrop is identical to the textarea's.
+  els.backdropInner.style.width = `${els.text.clientWidth}px`;
+  els.backdropInner.style.transform =
+    `translate(${-els.text.scrollLeft}px, ${-els.text.scrollTop}px)`;
 }
+
+function renderBackdrop(withIssues = true) {
+  const text = els.text.value;
+  const list = withIssues && checkedText === text ? visible() : [];
+  const segments = buildSegments(text, list);
+  const nodes = segments.map((segment) => {
+    if (segment.primary === null) return document.createTextNode(segment.text);
+    const span = document.createElement('span');
+    const issue = list[segment.primary];
+    span.className = `mark ${colorForIssue(issue)}`
+      + (segment.primary === activeVisible ? ' active' : '');
+    span.textContent = segment.text;
+    return span;
+  });
+  // Trailing newline needs a filler or the backdrop loses a line.
+  if (text.endsWith('\n') || text === '') nodes.push(document.createTextNode(' '));
+  els.backdropInner.replaceChildren(...nodes);
+  syncBackdrop();
+}
+
+// --- bubble + panel ------------------------------------------------------------
+
+function renderBubble() {
+  const count = visible().length;
+  els.bubbleBadge.hidden = count === 0;
+  els.bubbleBadge.textContent = String(count);
+  els.bubble.classList.toggle('clean', count === 0 && checkedText !== null);
+  els.bubble.setAttribute('aria-label', count === 0
+    ? 'Səhv tapılmadı'
+    : `${count} təklif tapıldı. Siyahını açmaq üçün basın`);
+}
+
+function renderPanel() {
+  const list = visible();
+  els.panelTitle.textContent = list.length
+    ? `Təkliflər (${list.length})`
+    : 'Təkliflər';
+  els.panelEmpty.hidden = list.length > 0;
+  els.acceptAll.hidden = !list.some(isSafeAutoFix);
+  const groups = groupIssues(list).map((group) => {
+    const section = document.createElement('section');
+    section.className = 'panel-group';
+    const head = document.createElement('h3');
+    const dot = document.createElement('span');
+    dot.className = `dot ${group.color}`;
+    head.append(dot, document.createTextNode(
+      `${group.label} (${group.entries.length})`));
+    section.append(head);
+    for (const { issue, index } of group.entries) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `panel-issue ${group.color}`
+        + (index === activeVisible ? ' active' : '');
+      const from = document.createElement('span');
+      from.className = 'from';
+      from.textContent = displayOriginal(issue);
+      row.append(from);
+      if (issue.replacement !== null && issue.replacement !== undefined) {
+        const to = document.createElement('span');
+        to.className = 'to';
+        to.textContent = ` → ${issue.replacement === '' ? '(silinsin)' : issue.replacement}`;
+        row.append(to);
+      }
+      const why = document.createElement('span');
+      why.className = 'why';
+      why.textContent = issue.explanation_az;
+      row.append(why);
+      row.addEventListener('click', () => selectIssue(index, { openPopover: true }));
+      section.append(row);
+    }
+    return section;
+  });
+  els.panelGroups.replaceChildren(...groups);
+}
+
+function renderMessage(note) {
+  if (note !== undefined) {
+    els.message.textContent = note;
+    return;
+  }
+  const count = visible().length;
+  if (!els.text.value.trim()) {
+    els.message.textContent = 'Yazmağa başlayın — səhvlər özü altından xətlənəcək.';
+  } else if (checkedText !== els.text.value) {
+    els.message.textContent = 'Yoxlanılır…';
+  } else if (count === 0) {
+    els.message.textContent = offlineMode
+      ? 'Durğu və üslubda səhv tapılmadı. (Server yoxdur — yazılış və AZLEKS yoxlanılmadı.)'
+      : 'Səhv tapılmadı. Əla yazmısınız! 🎉';
+  } else {
+    els.message.textContent = `${count} təklif tapıldı. Xətlənmiş sözə basın və ya sağdakı dairəni açın.`
+      + (offlineMode ? ' (Server yoxdur — yazılış və AZLEKS yoxlanılmadı.)' : '');
+  }
+}
+
+function renderAll(note) {
+  renderBackdrop();
+  renderBubble();
+  if (!els.panel.hidden) renderPanel();
+  renderMessage(note);
+}
+
+// --- popover -------------------------------------------------------------------
+
+function closePopover() {
+  els.popover.hidden = true;
+}
+
+function openPopover(visibleIndex, anchor = null) {
+  const issue = visible()[visibleIndex];
+  if (!issue) return;
+  activeVisible = visibleIndex;
+  const color = colorForIssue(issue);
+  els.popoverDot.className = `dot ${color}`;
+  els.popoverTitle.textContent = COLOR_LABEL_AZ[color];
+  els.popoverFrom.textContent = displayOriginal(issue);
+  const hasFix = issue.replacement !== null && issue.replacement !== undefined;
+  els.popoverArrow.hidden = !hasFix;
+  els.popoverTo.hidden = !hasFix;
+  els.popoverTo.textContent = hasFix
+    ? (issue.replacement === '' ? '(silinsin)' : issue.replacement)
+    : '';
+  els.popoverWhy.textContent = issue.explanation_az;
+  els.popoverFix.hidden = !hasFix;
+  els.popoverFix.textContent = issue.type === 'style' ? 'Belə yaz' : 'Düzəlt';
+
+  const alts = (issue.suggestions || []).filter((s) => s !== issue.replacement);
+  els.popoverAlts.replaceChildren();
+  if (alts.length) {
+    els.popoverAlts.append(document.createTextNode('Başqa variantlar: '));
+    for (const alt of alts) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = alt;
+      b.addEventListener('click', () => fixActive(alt));
+      els.popoverAlts.append(b);
+    }
+  }
+
+  els.popover.hidden = false;
+  if (anchor && window.innerWidth > 640) {
+    const width = Math.min(380, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(anchor.x, window.innerWidth - width - 12));
+    const top = Math.min(anchor.y + 14, window.innerHeight - 320);
+    els.popover.style.left = `${left}px`;
+    els.popover.style.top = `${Math.max(12, top)}px`;
+  }
+  renderBackdrop();
+  if (!els.panel.hidden) renderPanel();
+}
+
+function selectIssue(visibleIndex, { openPopover: shouldOpen = false } = {}) {
+  const issue = visible()[visibleIndex];
+  if (!issue) return;
+  activeVisible = visibleIndex;
+  els.text.focus({ preventScroll: true });
+  els.text.setSelectionRange(issue.start, issue.end);
+  const lineHeight = parseFloat(getComputedStyle(els.text).lineHeight) || 36;
+  const linesBefore = els.text.value.slice(0, issue.start).split('\n').length - 1;
+  els.text.scrollTop = Math.max(0, linesBefore * lineHeight - lineHeight * 2);
+  renderBackdrop();
+  if (!els.panel.hidden) renderPanel();
+  if (shouldOpen) {
+    const rect = els.text.getBoundingClientRect();
+    openPopover(visibleIndex, { x: rect.left + 24, y: rect.top + 24 });
+  }
+}
+
+function fixActive(replacement) {
+  const list = visible();
+  const issue = list[activeVisible];
+  if (!issue || checkedText !== els.text.value) return;
+  const index = issues.indexOf(issue);
+  const result = applyFix(els.text.value, issues, index, replacement);
+  els.text.value = result.text;
+  checkedText = result.text;
+  issues = result.issues;
+  activeVisible = -1;
+  closePopover();
+  autosave();
+  renderAll();
+  if (result.caret !== null) {
+    els.text.focus({ preventScroll: true });
+    els.text.setSelectionRange(result.caret, result.caret);
+  }
+  scheduleCheck(350); // re-check the neighbourhood soon after a fix
+}
+
+function ignoreActive() {
+  const issue = visible()[activeVisible];
+  if (!issue) return;
+  ignoredKeys.add(ignoreKey(els.text.value, issue));
+  issues = issues.filter((other) => other !== issue);
+  activeVisible = -1;
+  closePopover();
+  renderAll();
+}
+
+// --- checking --------------------------------------------------------------------
+
+async function enrich(text, localIssues, token) {
+  try {
+    const res = await fetch('/api/enrich', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, issues: localIssues }),
+    });
+    const data = await res.json();
+    if (token !== checkToken || els.text.value !== text) return; // stale
+    if (data.enriched > 0) {
+      issues = filterIgnored(text, data.issues, ignoredKeys);
+      activeVisible = -1;
+      closePopover();
+      renderAll(`AZLEKS lüğəti ${data.enriched} sözə əlavə baxdı. Cəmi ${visible().length} təklif var.`);
+    }
+  } catch {
+    // Offline mid-flight: the local result stands.
+  }
+}
+
+async function runCheck() {
+  const text = els.text.value;
+  const token = ++checkToken;
+  if (!text.trim()) {
+    issues = [];
+    checkedText = text;
+    activeVisible = -1;
+    closePopover();
+    renderAll();
+    return;
+  }
+  try {
+    const res = await fetch('/api/check', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`check ${res.status}`);
+    const data = await res.json();
+    if (token !== checkToken || els.text.value !== text) return; // stale
+    offlineMode = false;
+    if (data.text !== text) {
+      // NFC normalisation changed the text: adopt it, keep the caret.
+      const caret = els.text.selectionStart;
+      els.text.value = data.text;
+      els.text.setSelectionRange(
+        Math.min(caret, data.text.length), Math.min(caret, data.text.length));
+    }
+    checkedText = data.text;
+    issues = filterIgnored(data.text, data.issues, ignoredKeys);
+    activeVisible = -1;
+    if (data.dictionary?.degraded) els.warning.hidden = false;
+    renderAll(); // local result first — never wait for AZLEKS
+    if (els.azleks.checked && !els.azleks.disabled && data.enrichable > 0) {
+      enrich(data.text, data.issues, token);
+    }
+  } catch {
+    if (token !== checkToken || els.text.value !== text) return;
+    // No server: punctuation + style on-device, labelled honestly.
+    try {
+      const { checkRulesOnly } = await import('./lib/client-check.js');
+      if (token !== checkToken || els.text.value !== text) return;
+      const data = checkRulesOnly(text);
+      offlineMode = true;
+      if (data.text !== text) els.text.value = data.text;
+      checkedText = data.text;
+      issues = filterIgnored(data.text, data.issues, ignoredKeys);
+      activeVisible = -1;
+      renderAll();
+    } catch {
+      if (token === checkToken) {
+        renderMessage('Yoxlama alınmadı. Proqram işləyirmi?');
+      }
+    }
+  }
+}
+
+function scheduleCheck(delay = DEBOUNCE_MS) {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(runCheck, delay);
+}
+
+// --- events ------------------------------------------------------------------------
+
+els.text.addEventListener('input', () => {
+  autosave();
+  closePopover();
+  activeVisible = -1;
+  renderBackdrop(false); // old underlines no longer match the text
+  renderMessage();
+  scheduleCheck();
+});
+els.text.addEventListener('scroll', syncBackdrop);
+els.text.addEventListener('click', (event) => {
+  if (checkedText !== els.text.value) return;
+  const offset = els.text.selectionStart;
+  const index = issueIndexAtOffset(visible(), offset);
+  if (index >= 0) openPopover(index, { x: event.clientX, y: event.clientY });
+  else closePopover();
+});
+els.text.addEventListener('paste', (event) => {
+  // Plain text only: pasted formatting must never enter the editor.
+  const plain = event.clipboardData?.getData('text/plain');
+  if (plain === undefined || plain === null) return;
+  event.preventDefault();
+  const { selectionStart, selectionEnd, value } = els.text;
+  els.text.value = value.slice(0, selectionStart) + plain + value.slice(selectionEnd);
+  const caret = selectionStart + plain.length;
+  els.text.setSelectionRange(caret, caret);
+  els.text.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+els.recheck.addEventListener('click', () => {
+  clearTimeout(debounceTimer);
+  runCheck();
+});
+els.grandpa.addEventListener('change', () => {
+  document.body.classList.toggle('grandpa', grandpa());
+  try { localStorage.setItem(GRANDPA_KEY, grandpa() ? '1' : '0'); } catch { /* ignore */ }
+  activeVisible = -1;
+  closePopover();
+  renderAll();
+  syncBackdrop();
+});
+els.azleks.addEventListener('change', () => {
+  try { localStorage.setItem(TOGGLE_KEY, els.azleks.checked ? '1' : '0'); } catch { /* ignore */ }
+  scheduleCheck(50);
+});
+
+els.bubble.addEventListener('click', () => {
+  const opening = els.panel.hidden;
+  els.panel.hidden = !opening;
+  els.bubble.setAttribute('aria-expanded', String(opening));
+  if (opening) renderPanel();
+});
+els.panelClose.addEventListener('click', () => {
+  els.panel.hidden = true;
+  els.bubble.setAttribute('aria-expanded', 'false');
+});
+els.acceptAll.addEventListener('click', () => {
+  if (checkedText !== els.text.value) return;
+  const result = acceptAllSafe(els.text.value, issues);
+  if (result.applied === 0) return;
+  els.text.value = result.text;
+  checkedText = null; // offsets changed; the re-check rebuilds the list
+  issues = [];
+  activeVisible = -1;
+  closePopover();
+  autosave();
+  renderAll(`${result.applied} səhv düzəldildi. Yenidən yoxlanılır…`);
+  scheduleCheck(250);
+});
+els.prevIssue.addEventListener('click', () => {
+  selectIssue(stepIssueIndex(visible(), activeVisible, -1), { openPopover: true });
+});
+els.nextIssue.addEventListener('click', () => {
+  selectIssue(stepIssueIndex(visible(), activeVisible, 1), { openPopover: true });
+});
+
+els.popoverFix.addEventListener('click', () => {
+  const issue = visible()[activeVisible];
+  if (issue) fixActive(issue.replacement);
+});
+els.popoverIgnore.addEventListener('click', ignoreActive);
+els.popoverClose.addEventListener('click', closePopover);
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (!els.popover.hidden) closePopover();
+  else if (!els.panel.hidden) els.panelClose.click();
+});
+document.addEventListener('pointerdown', (event) => {
+  if (els.popover.hidden) return;
+  if (els.popover.contains(event.target)
+    || els.panel.contains(event.target)
+    || event.target === els.text
+    || els.bubble.contains(event.target)) return;
+  closePopover();
+});
+window.addEventListener('resize', syncBackdrop);
+
+// --- status, restore, first check ---------------------------------------------------
 
 async function loadStatus() {
   try {
@@ -63,216 +498,31 @@ async function loadStatus() {
       els.azleks.disabled = true;
     }
   } catch {
-    // Installed PWA / Android shell with no server reachable: punctuation
-    // rules still run on-device, spelling + AZLEKS honestly do not.
-    els.status.textContent = 'Serverə qoşulmaq olmadı — yalnız durğu işarələri bu cihazda yoxlanılır';
+    els.status.textContent = 'Serverə qoşulmaq olmadı — durğu və üslub bu cihazda yoxlanılır';
     els.azleks.checked = false;
     els.azleks.disabled = true;
   }
 }
 
-function issueCard(issue, index) {
-  const card = document.createElement('article');
-  card.className = `issue ${issue.severity}`;
-
-  const change = document.createElement('p');
-  change.className = 'change';
-  const from = document.createElement('span');
-  from.className = 'from';
-  from.textContent = issue.original;
-  change.append(from);
-  if (issue.replacement !== null && issue.replacement !== undefined) {
-    const arrow = document.createElement('span');
-    arrow.className = 'arrow';
-    arrow.textContent = '→';
-    const to = document.createElement('span');
-    to.className = 'to';
-    to.textContent = issue.replacement === '' ? '(silinsin)' : issue.replacement;
-    change.append(arrow, to);
-  }
-  card.append(change);
-
-  const why = document.createElement('p');
-  why.className = 'why';
-  why.textContent = issue.explanation_az;
-  card.append(why);
-
-  const alts = (issue.suggestions || []).filter((s) => s !== issue.replacement);
-  if (alts.length) {
-    const row = document.createElement('p');
-    row.className = 'alts';
-    row.append(document.createTextNode('Başqa variantlar: '));
-    for (const alt of alts) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = alt;
-      b.addEventListener('click', () => accept(index, alt));
-      row.append(b);
-    }
-    card.append(row);
-  }
-
-  const actions = document.createElement('div');
-  actions.className = 'actions';
-  if (issue.replacement !== null && issue.replacement !== undefined) {
-    const ok = document.createElement('button');
-    ok.type = 'button';
-    ok.className = 'accept';
-    ok.textContent = 'Qəbul et';
-    ok.addEventListener('click', () => accept(index, issue.replacement));
-    actions.append(ok);
-  }
-  const no = document.createElement('button');
-  no.type = 'button';
-  no.textContent = 'Rədd et';
-  no.addEventListener('click', () => {
-    issues.splice(index, 1);
-    render();
-  });
-  actions.append(no);
-  card.append(actions);
-  return card;
-}
-
-function render(note) {
-  els.issues.replaceChildren(...issues.map(issueCard));
-  els.acceptAll.hidden = !issues.some((i) => i.replacement !== null && i.replacement !== undefined);
-  if (note !== undefined) {
-    els.message.textContent = note;
-  } else if (checkedText === null) {
-    els.message.textContent = '';
-  } else if (issues.length === 0) {
-    els.message.textContent = 'Səhv tapılmadı. Əla yazmısınız! 🎉';
-  } else {
-    els.message.textContent = `${issues.length} təklif tapıldı. Hər birinə baxıb qəbul və ya rədd edin.`;
-  }
-}
-
-function guardFresh() {
-  if (els.text.value !== checkedText) {
-    els.message.textContent = 'Mətn dəyişib. Zəhmət olmasa yenidən «Yoxla» düyməsini basın.';
-    return false;
-  }
-  return true;
-}
-
-function accept(index, replacement) {
-  if (!guardFresh()) return;
-  const issue = issues[index];
-  if (!issue) return;
-  const delta = replacement.length - (issue.end - issue.start);
-  els.text.value = els.text.value.slice(0, issue.start)
-    + replacement
-    + els.text.value.slice(issue.end);
-  checkedText = els.text.value;
-  issues.splice(index, 1);
-  // Shift later spans so the remaining cards still point at the right text.
-  for (const other of issues) {
-    if (other.start >= issue.end) {
-      other.start += delta;
-      other.end += delta;
-    }
-  }
-  autosave();
-  render();
-}
-
-els.acceptAll.addEventListener('click', () => {
-  if (!guardFresh()) return;
-  const sorted = [...issues]
-    .filter((i) => i.replacement !== null && i.replacement !== undefined)
-    .sort((a, b) => b.start - a.start);
-  let text = els.text.value;
-  for (const issue of sorted) {
-    text = text.slice(0, issue.start) + issue.replacement + text.slice(issue.end);
-  }
-  els.text.value = text;
-  checkedText = text;
-  issues = issues.filter((i) => i.replacement === null || i.replacement === undefined);
-  autosave();
-  render();
-});
-
-async function enrich(text, localIssues, token) {
+function restore() {
   try {
-    const res = await fetch('/api/enrich', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text, issues: localIssues }),
-    });
-    const data = await res.json();
-    if (token !== enrichToken || els.text.value !== text) return; // stale
-    if (data.enriched > 0) {
-      issues = data.issues;
-      render(`AZLEKS lüğəti ${data.enriched} sözə əlavə baxdı. Cəmi ${issues.length} təklif var.`);
-    } else {
-      render();
-    }
-  } catch {
-    if (token === enrichToken) render(); // offline: local result stands
-  }
+    els.text.value = localStorage.getItem(STORAGE_KEY) || '';
+    const toggle = localStorage.getItem(TOGGLE_KEY);
+    if (toggle !== null) els.azleks.checked = toggle === '1';
+    els.grandpa.checked = localStorage.getItem(GRANDPA_KEY) === '1';
+  } catch { /* private mode etc. — start empty */ }
+  document.body.classList.toggle('grandpa', grandpa());
+  refreshMeta();
+  renderBackdrop(false);
+  renderBubble();
+  renderMessage();
 }
-
-els.check.addEventListener('click', async () => {
-  const text = els.text.value;
-  if (!text.trim()) {
-    els.message.textContent = 'Əvvəlcə mətn yazın.';
-    els.text.focus();
-    return;
-  }
-  els.check.disabled = true;
-  els.message.textContent = 'Yoxlanılır…';
-  const token = ++enrichToken;
-  try {
-    const res = await fetch('/api/check', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) throw new Error(`check ${res.status}`);
-    const data = await res.json();
-    checkedText = data.text;
-    if (els.text.value !== data.text) els.text.value = data.text; // NFC
-    issues = data.issues;
-    if (data.dictionary?.degraded) els.warning.hidden = false;
-    render(); // local result first — never wait for AZLEKS
-    if (els.azleks.checked && data.enrichable > 0) {
-      els.message.textContent += ' AZLEKS lüğəti arxa planda yoxlayır…';
-      enrich(data.text, data.issues, token);
-    }
-  } catch {
-    // No server (installed PWA offline, Android shell): run the strict
-    // punctuation rules on-device and say plainly that spelling/AZLEKS
-    // were not checked. Never fake a full check.
-    try {
-      const { checkRulesOnly } = await import('./lib/client-check.js');
-      const data = checkRulesOnly(text);
-      checkedText = data.text;
-      if (els.text.value !== data.text) els.text.value = data.text; // NFC
-      issues = data.issues;
-      render(issues.length === 0
-        ? 'Durğu işarələrində səhv tapılmadı. (Server yoxdur — yazılış və AZLEKS yoxlanılmadı.)'
-        : `${issues.length} durğu təklifi tapıldı. (Server yoxdur — yazılış və AZLEKS yoxlanılmadı.)`);
-    } catch {
-      els.message.textContent = 'Yoxlama alınmadı. Proqram işləyirmi?';
-    }
-  } finally {
-    els.check.disabled = false;
-  }
-});
-
-els.text.addEventListener('input', autosave);
-els.azleks.addEventListener('change', () => {
-  try { localStorage.setItem(TOGGLE_KEY, els.azleks.checked ? '1' : '0'); } catch { /* ignore */ }
-});
 
 restore();
 loadStatus();
+if (els.text.value.trim()) scheduleCheck(300);
 
-// --- PWA: offline shell + install prompt -----------------------------------
-// Registration is best-effort: file://, the Android WebView and older
-// browsers simply skip it and the page works as before.
+// --- PWA: offline shell + install prompt -----------------------------------------
 if ('serviceWorker' in navigator
   && (location.protocol === 'https:' || location.hostname === 'localhost'
     || location.hostname === '127.0.0.1')) {
@@ -284,8 +534,6 @@ const isInstalled = window.matchMedia?.('(display-mode: standalone)').matches
 let deferredInstall = null;
 
 if (!isInstalled) {
-  // Show the box even without beforeinstallprompt: the "Necə quraşdırılır?"
-  // instructions cover Windows Edge/Chrome and Android Chrome menus.
   els.installBox.hidden = false;
   els.install.hidden = true; // until the browser offers a real prompt
   window.addEventListener('beforeinstallprompt', (event) => {

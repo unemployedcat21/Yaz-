@@ -1,15 +1,23 @@
-/* Yazı UI — big, calm, readable. No framework, no webfonts, no images:
-   it must feel instant on a low-end laptop and be kind to older eyes. */
+/* Yazı UI — Grammarly-style live editor. No framework, no webfonts, no
+   images: instant on a low-end laptop, kind to older eyes.
+   Editor technique: a transparent-text <textarea> over a highlight
+   backdrop with identical font metrics. The textarea owns typing/caret/
+   selection (stable on Android), the backdrop only paints wavy
+   underlines — re-rendering highlights can never move the caret. */
 :root {
   --ink: #1c1a17;
   --paper: #fdfbf7;
   --accent: #6e3cc0;
   --accent-ink: #ffffff;
   --line: #d8d2c4;
-  --error: #b3261e;
-  --suggestion: #9a6200;
   --card: #ffffff;
+  --red: #d93025;
+  --yellow: #b7791f;
+  --blue: #1a73e8;
+  --purple: #9334e6;
+  --editor-font-size: 22px;
 }
+body.grandpa { --editor-font-size: 27px; }
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -19,7 +27,7 @@ body {
   font-size: 20px;
   line-height: 1.55;
 }
-main { max-width: 880px; margin: 0 auto; padding: 24px 20px 64px; }
+main { max-width: 880px; margin: 0 auto; padding: 24px 20px 120px; }
 h1 { font-size: 44px; margin: 0; letter-spacing: 0.5px; }
 .subtitle { margin: 2px 0 0; color: #5c5648; }
 .status { margin: 6px 0 0; font-size: 16px; color: #5c5648; }
@@ -32,27 +40,15 @@ h1 { font-size: 44px; margin: 0; letter-spacing: 0.5px; }
 .install button { margin: 0 10px 4px 0; }
 .warning {
   margin: 18px 0 0; padding: 14px 16px;
-  border: 2px solid var(--suggestion); border-radius: 10px;
+  border: 2px solid var(--yellow); border-radius: 10px;
   background: #fff8e6; font-size: 18px;
-}
-.text-label { display: block; margin: 26px 0 8px; font-weight: bold; font-size: 22px; }
-textarea {
-  width: 100%; padding: 16px;
-  font: inherit; font-size: 22px; line-height: 1.6;
-  border: 2px solid var(--line); border-radius: 12px;
-  background: var(--card); color: var(--ink);
-  resize: vertical;
-}
-textarea:focus { outline: 3px solid var(--accent); outline-offset: 1px; }
-.toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
-  margin-top: 16px;
 }
 button {
   font: inherit; font-size: 20px; cursor: pointer;
   padding: 12px 22px; border-radius: 10px;
   border: 2px solid var(--accent);
   background: var(--card); color: var(--accent);
+  min-height: 48px;
 }
 button:hover { filter: brightness(0.97); }
 button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -61,27 +57,160 @@ button.primary {
   font-size: 24px; font-weight: bold; padding: 14px 42px;
 }
 button:disabled { opacity: 0.55; cursor: wait; }
+
+/* --- editor head + legend ------------------------------------------------- */
+.editor-head { margin: 26px 0 8px; }
+.text-label { display: block; font-weight: bold; font-size: 22px; }
+.legend {
+  display: flex; flex-wrap: wrap; gap: 8px 18px;
+  list-style: none; margin: 8px 0 0; padding: 0;
+  font-size: 16px; color: #45403a;
+}
+.legend li { display: flex; align-items: center; gap: 7px; }
+.dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.red { background: var(--red); }
+.dot.yellow { background: var(--yellow); }
+.dot.blue { background: var(--blue); }
+.dot.purple { background: var(--purple); }
+
+/* --- live editor: textarea over highlight backdrop ------------------------ */
+.editor {
+  position: relative;
+  border: 2px solid var(--line); border-radius: 12px;
+  background: var(--card);
+}
+.editor:focus-within { outline: 3px solid var(--accent); outline-offset: 1px; }
+.backdrop {
+  position: absolute; inset: 0;
+  overflow: hidden; pointer-events: none;
+  border-radius: 12px;
+}
+.backdrop-inner, .editor textarea {
+  margin: 0; padding: 16px;
+  font: inherit; font-size: var(--editor-font-size); line-height: 1.6;
+  white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word;
+}
+.backdrop-inner { min-height: 100%; color: var(--ink); }
+.editor textarea {
+  position: relative; display: block;
+  width: 100%; min-height: 340px;
+  border: 0; border-radius: 12px; resize: vertical;
+  background: transparent;
+  color: transparent; caret-color: var(--ink);
+}
+.editor textarea::placeholder { color: #8a8378; }
+.editor textarea::selection { background: rgba(110, 60, 192, 0.28); }
+.mark {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+  border-radius: 3px;
+}
+.mark.red { text-decoration-color: var(--red); background: rgba(217, 48, 37, 0.07); }
+.mark.yellow { text-decoration-color: var(--yellow); background: rgba(183, 121, 31, 0.09); }
+.mark.blue { text-decoration-color: var(--blue); background: rgba(26, 115, 232, 0.07); }
+.mark.purple { text-decoration-color: var(--purple); background: rgba(147, 52, 230, 0.06); }
+.mark.active { background: rgba(110, 60, 192, 0.22); }
+
+.toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+  margin-top: 16px;
+}
 .toggle { display: flex; align-items: center; gap: 10px; font-size: 18px; cursor: pointer; }
 .toggle input { width: 26px; height: 26px; accent-color: var(--accent); }
 .saved, .words { font-size: 16px; color: #5c5648; }
-.message { min-height: 1.5em; margin: 22px 0 10px; font-size: 21px; }
-.issue {
-  background: var(--card); border: 1px solid var(--line);
-  border-left: 8px solid var(--error); border-radius: 10px;
-  padding: 16px 18px; margin: 0 0 14px;
+.message { min-height: 1.5em; margin: 18px 0 10px; font-size: 20px; }
+
+/* --- floating bubble ------------------------------------------------------- */
+.bubble {
+  position: fixed; right: 22px; bottom: 22px; z-index: 40;
+  width: 64px; height: 64px; min-height: 64px; padding: 0;
+  border-radius: 50%; border: 0;
+  background: var(--accent); color: var(--accent-ink);
+  font-size: 30px; font-weight: bold;
+  box-shadow: 0 6px 20px rgba(28, 26, 23, 0.35);
 }
-.issue.suggestion { border-left-color: var(--suggestion); }
-.issue .change { font-size: 23px; margin: 0 0 6px; word-break: break-word; }
-.issue .from { text-decoration: line-through; text-decoration-thickness: 2px; }
-.issue .arrow { color: #5c5648; padding: 0 6px; }
-.issue .to { font-weight: bold; }
-.issue .why { margin: 0 0 12px; color: #45403a; }
-.issue .actions { display: flex; gap: 12px; flex-wrap: wrap; }
-.issue .accept { background: var(--accent); color: var(--accent-ink); font-weight: bold; }
-.issue .alts { margin: 0 0 12px; font-size: 18px; }
-.issue .alts button { padding: 6px 14px; font-size: 18px; margin-right: 8px; }
+.bubble-badge {
+  position: absolute; top: -4px; right: -4px;
+  min-width: 28px; height: 28px; padding: 0 7px;
+  border-radius: 999px; background: var(--red); color: #fff;
+  font-size: 16px; font-weight: bold; line-height: 28px; text-align: center;
+  border: 2px solid var(--paper);
+}
+.bubble.clean { background: #188038; }
+
+/* --- issue panel ------------------------------------------------------------ */
+.panel {
+  position: fixed; z-index: 39;
+  top: 0; right: 0; bottom: 0; width: min(400px, 94vw);
+  background: var(--card); border-left: 2px solid var(--line);
+  box-shadow: -8px 0 28px rgba(28, 26, 23, 0.18);
+  padding: 18px 18px 110px; overflow-y: auto;
+}
+.panel-head { display: flex; align-items: center; justify-content: space-between; }
+.panel-head h2 { margin: 0; font-size: 26px; }
+.panel-head button { padding: 6px 14px; min-height: 44px; }
+.panel-actions {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin: 14px 0;
+}
+.panel-actions button { font-size: 17px; padding: 10px 14px; }
+.panel-nav button { min-width: 48px; }
+.panel-empty { font-size: 20px; }
+.panel-group h3 {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 18px; margin: 20px 0 8px; color: #45403a;
+}
+.panel-issue {
+  display: block; width: 100%; text-align: left;
+  border: 1px solid var(--line); border-left: 6px solid var(--red);
+  border-radius: 10px; padding: 12px 14px; margin: 0 0 10px;
+  color: var(--ink); font-size: 18px;
+}
+.panel-issue.yellow { border-left-color: var(--yellow); }
+.panel-issue.blue { border-left-color: var(--blue); }
+.panel-issue.purple { border-left-color: var(--purple); }
+.panel-issue.active { outline: 3px solid var(--accent); }
+.panel-issue .from { text-decoration: line-through; text-decoration-thickness: 2px; }
+.panel-issue .to { font-weight: bold; }
+.panel-issue .why { display: block; margin-top: 4px; font-size: 16px; color: #45403a; }
+body.grandpa .panel-issue { font-size: 21px; padding: 16px; }
+body.grandpa .panel-issue .why { font-size: 18px; }
+
+/* --- popover ----------------------------------------------------------------- */
+.popover {
+  position: fixed; z-index: 50;
+  width: min(380px, calc(100vw - 24px));
+  background: var(--card); border: 2px solid var(--line); border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(28, 26, 23, 0.3);
+  padding: 16px 18px;
+}
+.popover-head { display: flex; align-items: center; gap: 9px; font-size: 18px; }
+.popover-head strong { flex: 1; }
+.popover-head button { padding: 4px 12px; min-height: 40px; font-size: 17px; }
+.popover .change { font-size: 23px; margin: 10px 0 6px; word-break: break-word; }
+.popover .from { text-decoration: line-through; text-decoration-thickness: 2px; }
+.popover .arrow { color: #5c5648; padding: 0 6px; }
+.popover .to { font-weight: bold; }
+.popover .why { margin: 0 0 12px; color: #45403a; font-size: 18px; }
+.popover .alts { margin: 0 0 12px; font-size: 17px; }
+.popover .alts button { padding: 8px 14px; font-size: 17px; margin: 0 8px 6px 0; min-height: 44px; }
+.popover .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.popover .accept { background: var(--accent); color: var(--accent-ink); font-weight: bold; }
+
 @media (max-width: 640px) {
   body { font-size: 18px; }
-  textarea { font-size: 20px; }
-  button.primary { width: 100%; }
+  main { padding: 18px 14px 120px; }
+  .editor textarea { min-height: 300px; }
+  .bubble { right: 16px; bottom: 16px; }
+  .panel {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto;
+    max-height: 72vh; border-left: 0; border-top: 2px solid var(--line);
+    border-radius: 18px 18px 0 0;
+  }
+  .popover {
+    left: 12px !important; right: 12px; width: auto;
+    top: auto !important; bottom: 92px;
+  }
 }

@@ -43,9 +43,10 @@ test('index.html links manifest, theme colour and install UI', () => {
 
 test('service worker caches the shell and never the API', () => {
   const sw = read('public/sw.js');
-  assert.match(sw, /yazi-shell-v1/);
-  for (const asset of ['./index.html', './app.js', './lib/client-check.js',
-    './lib/layers/rules.js', './manifest.webmanifest']) {
+  assert.match(sw, /yazi-shell-v2/);
+  for (const asset of ['./index.html', './app.js', './editor-core.js',
+    './lib/client-check.js', './lib/layers/rules.js',
+    './lib/layers/style.js', './manifest.webmanifest']) {
     assert.ok(sw.includes(`'${asset}'`), `shell precaches ${asset}`);
   }
   assert.match(sw, /request\.method !== 'GET'/);
@@ -79,7 +80,7 @@ test('build:web generates icons, client lib and dist-web', () => {
   try {
     const publicDir = path.join(tmp, 'public');
     fs.mkdirSync(publicDir, { recursive: true });
-    for (const f of ['index.html', 'app.js', 'style.css', 'sw.js',
+    for (const f of ['index.html', 'app.js', 'editor-core.js', 'style.css', 'sw.js',
       'manifest.webmanifest', 'icon.svg']) {
       fs.copyFileSync(path.join(ROOT, 'public', f), path.join(publicDir, f));
     }
@@ -90,7 +91,8 @@ test('build:web generates icons, client lib and dist-web', () => {
     for (const rel of ['index.html', 'manifest.webmanifest', 'sw.js',
       'icons/icon-192.png', 'icons/icon-512.png',
       'icons/icon-maskable-512.png', 'lib/client-check.js',
-      'lib/layers/rules.js', 'lib/core/protected.js']) {
+      'lib/layers/rules.js', 'lib/layers/style.js', 'lib/core/protected.js',
+      'editor-core.js']) {
       assert.ok(fs.existsSync(path.join(distDir, rel)), `dist-web has ${rel}`);
     }
     const png = fs.readFileSync(path.join(distDir, 'icons/icon-512.png'));
@@ -106,7 +108,7 @@ test('client rules-only check: punctuation yes, spelling honestly absent', () =>
   assert.equal(result.enrichable, 0);
   assert.ok(result.issues.some((i) => i.rule === 'space-before-punctuation'));
   assert.ok(result.issues.some((i) => i.rule === 'sentence-capitalization'));
-  assert.ok(result.issues.every((i) => i.source === 'rules'));
+  assert.ok(result.issues.every((i) => i.source === 'rules' || i.source === 'style'));
   // A misspelling alone produces no fake spelling issue offline.
   const spellingOnly = checkRulesOnly('Kitabxna çox böyükdür və gözəldir.');
   assert.ok(spellingOnly.issues.every((i) => i.type !== 'spelling'));

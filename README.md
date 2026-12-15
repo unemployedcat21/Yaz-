@@ -5,9 +5,10 @@ text into, **not** a browser extension. Single user, no accounts, no telemetry.
 
 > **Status: partially built (steps 1–4 of 9, plus the AZLEKS half of 8).**
 > The core issue model, merger, Unicode/casing layer, the complete offline
-> spelling stack (layers A/B/C), the strict punctuation rule layer, a simple
-> web UI, and a background AZLEKS lookup are implemented and tested
-> (98 tests passing). The UI is now also an installable PWA (Windows +
+> spelling stack (layers A/B/C), the strict punctuation rule layer, a
+> deterministic style/clarity layer, a Grammarly-style live editor, and a
+> background AZLEKS lookup are implemented and tested
+> (119 tests passing). The UI is now also an installable PWA (Windows +
 > Android first, see [Platforms](#platforms-windows--android-first)), with
 > an Android debug APK built by GitHub Actions. The LLM layers, feedback
 > loop, CLI, and LanguageTool adapter are **not yet written** — see
@@ -21,7 +22,7 @@ text into, **not** a browser extension. Single user, no accounts, no telemetry.
 ```bash
 npm install
 npm run build:dict     # downloads the dictionaries, builds dict/az-wordlist.txt
-npm test               # 98 tests
+npm test               # 119 tests
 npm start              # web UI at http://127.0.0.1:7317 (build:web runs first)
 ```
 
@@ -86,15 +87,51 @@ Strict and deterministic — no dictionary, no network, no guessing:
 
 Each rule can be toggled via `RULES_*` env vars (see `src/core/config.js`).
 
+### Style + clarity (`src/layers/style.js`)
+
+Deterministic v1 of the "make it sound better" layer — **suggestion-only,
+never auto-applied**, and the placeholder seam for a future LLM style
+layer (same Issue shape, types `style`/`clarity`, so the editor needs no
+changes when that arrives):
+
+- **blue (style):** repeated word (`çox çox` → `çox`; legit reduplication
+  like `yavaş yavaş`, `bir bir` is not flagged) and a short list of
+  confident wordiness patterns (`səbəbindən dolayı` → `səbəbindən`,
+  `nəticə olaraq` → `nəticədə`, …)
+- **purple (clarity):** very long sentences (> 32 words by default) get a
+  "consider splitting" warning with no auto-fix; the purple span wraps the
+  whole sentence and coexists with the small fixes inside it
+
+Toggles: `STYLE_*` env vars (see `.env.example`).
+
 ### Web UI (`src/server.js`, `public/`, step 4)
 
-Built for one older writer working on a book: big text, one **Yoxla**
-button, issue cards with **Qəbul et / Rədd et**, autosave to `localStorage`.
-Vanilla HTML/CSS/JS, no external assets — light enough for a low-end
-laptop. `POST /api/check` is the instant local result; `POST /api/enrich`
-is a separate background call (below). `npm run build:web` (automatic on
-`npm start`) generates the PWA icons and the on-device client checker —
-generated files only, nothing binary is committed.
+A Grammarly-style live editor, vanilla HTML/CSS/JS, no external assets —
+light enough for a low-end laptop:
+
+- **Live underlines as you type** (check runs ~750 ms after typing stops;
+  a manual **Yenidən yoxla** button remains). Technique: a
+  transparent-text `<textarea>` over a highlight backdrop with identical
+  font metrics — the textarea owns typing/caret/selection (stable on
+  Android), the backdrop only paints wavy underlines, so re-rendering
+  highlights can never move the caret. Paste is forced to plain text.
+- **Colours:** red = spelling, yellow = punctuation/grammar, blue = style,
+  purple = clarity, with an on-page legend.
+- **Floating bubble** (bottom-right) with an issue-count badge; it opens a
+  panel grouping issues by colour, with next/prev navigation and
+  accept-all for safe errors only (style/clarity are never auto-applied).
+- **Click an underlined word** for a popover: original → replacement,
+  Azerbaijani explanation, **Düzəlt** / **Rədd et** (ignore hides that one
+  instance), alternative suggestions when they exist. Esc closes it.
+- **Grandpa mode** («Böyük hərflər» toggle, persisted): bigger font, only
+  red + yellow shown, simpler panel.
+- Autosave to `localStorage`. `POST /api/check` is the instant local
+  result; `POST /api/enrich` is a separate background call (below) and
+  stale replies are discarded when the text changed meanwhile.
+  `npm run build:web` (automatic on `npm start`) generates the PWA icons
+  and the on-device client checker — generated files only, nothing binary
+  is committed. Pure editor logic (segments, offset shifting, ignore keys,
+  grouping) lives in `public/editor-core.js` and is unit-tested in Node.
 
 ### AZLEKS lookup (`src/enrich/`, half of step 8)
 
@@ -118,7 +155,7 @@ sent to AZLEKS in the background and the list updates when it answers:
 One codebase, no Electron, no native build tools on the laptop. The
 honest split everywhere: **full check (spelling + rules + AZLEKS) needs
 the Node server; without it, the installed app still runs the strict
-punctuation rules on-device** and the UI says plainly that spelling and
+punctuation + style rules on-device** and the UI says plainly that spelling and
 AZLEKS were not checked. Spelling is never faked offline — the wordlist
 is too big to ship in the shell today.
 
@@ -129,7 +166,7 @@ is too big to ship in the shell today.
    address bar (or ⋯/⋮ menu → Apps → *Install this site as an app*), or
    the **Quraşdır** button in the UI when the browser offers it. The PWA
    opens in its own window, caches the shell for offline opening, and
-   falls back to on-device punctuation rules when the server is not
+   falls back to on-device punctuation + style rules when the server is not
    running. Note: browsers only offer PWA install from `localhost` or
    HTTPS, so install it while the local server is up.
 
@@ -142,7 +179,7 @@ artifact. Download the artifact, unzip, and sideload `app-debug.apk`
 (Android will ask to allow installs from that source). This is a
 debug-signed sideload build, **not** a Play Store release — that needs a
 signing keystore and a paid developer account. The APK bundles the same
-web UI; with no server reachable it does the on-device punctuation check
+web UI; with no server reachable it does the on-device punctuation + style check
 and autosaves locally. Pointing it at a home server for full spelling is
 future work. Android Chrome can also install the PWA directly (⋮ →
 *Install app*), same offline behaviour.
@@ -193,7 +230,8 @@ git-ignored because they are large and reproducible.
 Being explicit, because the repo currently stops at step 4 of 9
 (plus the AZLEKS half of step 8):
 
-- **5. LLM layers** — grammar, style, LLM punctuation pass, verifier pass,
+- **5. LLM layers** — grammar, LLM style (the deterministic style layer
+  above is the placeholder seam), LLM punctuation pass, verifier pass,
   rewrite pane. Not started.
 - **6. Feedback loop** — `feedback/*.jsonl`, `scripts/feedback-to-fixtures.mjs`,
   `scripts/eval.mjs`, `tests/fixtures/`. Not started (the `eval` and
@@ -228,7 +266,8 @@ consumes them yet beyond the spelling layer.
    returns a map back to the original string when a caller needs it (the CLI
    will).
 6. **Layer priority in the merger:** error > suggestion, then spelling >
-   grammar > punctuation > style, then confidence, then earlier/longer span.
+   grammar > punctuation > style > clarity, then confidence, then
+   earlier/longer span. Clarity spans may overlap small fixes inside them.
 
 ## Limitations
 
@@ -240,7 +279,11 @@ consumes them yet beyond the spelling layer.
   default to `suggestion`, never `error`, and only cover safe cases
   (conjunctions and sentence openers), not full Azerbaijani comma grammar.
 - The installed PWA / Android APK without a reachable server checks
-  punctuation only. Full spelling + AZLEKS need the Node server.
+  punctuation + deterministic style only. Full spelling + AZLEKS need the
+  Node server.
+- The editor's highlight backdrop mirrors the textarea's font metrics;
+  exotic browser zoom/font substitution could misalign underlines by a
+  line. Not yet verified on a real Android device.
 
 ## Configuration
 
@@ -255,7 +298,7 @@ Dictionary data keeps its own licenses (MPL-2.0 / MIT, see
 ## Development
 
 ```bash
-npm test                          # 98 tests, no network (AZLEKS mocked)
+npm test                          # 119 tests, no network (AZLEKS mocked)
 npm run build:dict                # (re)build the word list
 npm run build:dict -- --offline   # rebuild from cached downloads
 npm run build:web                 # PWA icons + client checker + dist-web/

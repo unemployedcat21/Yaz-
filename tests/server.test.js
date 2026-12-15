@@ -33,10 +33,12 @@ async function withServer(fn) {
   }
 }
 
-test('serves the grandpa UI page and assets', async () => {
+test('serves the Grammarly-style editor page and assets', async () => {
   await withServer(async (base) => {
     const page = await (await fetch(`${base}/`)).text();
-    assert.match(page, /Yoxla/);
+    assert.match(page, /id="bubble"/);
+    assert.match(page, /id="popover"/);
+    assert.match(page, /Yenidən yoxla/);
     assert.match(page, /AZLEKS/);
     const js = await (await fetch(`${base}/app.js`)).text();
     assert.match(js, /localStorage/);

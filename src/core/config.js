@@ -162,6 +162,13 @@ export function getConfig(overrides = {}) {
       finalPeriod: bool(env.RULES_FINAL_PERIOD, true),
       comma: bool(env.RULES_COMMA_SUGGESTIONS, true),
     },
+    style: {
+      enabled: overrides.style !== false && bool(env.STYLE_ENABLED, true),
+      repeatedWord: bool(env.STYLE_REPEATED_WORD, true),
+      wordiness: bool(env.STYLE_WORDINESS, true),
+      longSentence: bool(env.STYLE_LONG_SENTENCE, true),
+      longSentenceWords: num(env.STYLE_LONG_SENTENCE_WORDS, 32),
+    },
     mode,
     pickiness,
     perParagraph: PICKINESS_PER_PARAGRAPH[pickiness],
