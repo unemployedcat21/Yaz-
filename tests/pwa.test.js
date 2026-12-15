@@ -43,10 +43,12 @@ test('index.html links manifest, theme colour and install UI', () => {
 
 test('service worker caches the shell and never the API', () => {
   const sw = read('public/sw.js');
-  assert.match(sw, /yazi-shell-v2/);
+  assert.match(sw, /yazi-shell-v3/);
   for (const asset of ['./index.html', './app.js', './editor-core.js',
     './lib/client-check.js', './lib/layers/rules.js',
-    './lib/layers/style.js', './manifest.webmanifest']) {
+    './lib/layers/style.js', './lib/layers/spelling.js',
+    './lib/spell/compact-dict.js', './dict/az-compact.txt',
+    './manifest.webmanifest']) {
     assert.ok(sw.includes(`'${asset}'`), `shell precaches ${asset}`);
   }
   assert.match(sw, /request\.method !== 'GET'/);
@@ -59,7 +61,8 @@ test('app.js registers the SW, handles install prompt, falls back offline', () =
   assert.match(js, /beforeinstallprompt/);
   assert.match(js, /display-mode: standalone/);
   assert.match(js, /import\('\.\/lib\/client-check\.js'\)/);
-  assert.match(js, /yazılış və AZLEKS yoxlanılmadı/);
+  assert.match(js, /yalnız AZLEKS yoxlanılmadı/);
+  assert.match(js, /dict\/az-compact\.txt/);
 });
 
 test('icon encoder produces real PNGs of the right size', () => {
@@ -91,7 +94,8 @@ test('build:web generates icons, client lib and dist-web', () => {
     for (const rel of ['index.html', 'manifest.webmanifest', 'sw.js',
       'icons/icon-192.png', 'icons/icon-512.png',
       'icons/icon-maskable-512.png', 'lib/client-check.js',
-      'lib/layers/rules.js', 'lib/layers/style.js', 'lib/core/protected.js',
+      'lib/layers/rules.js', 'lib/layers/style.js', 'lib/layers/spelling.js',
+      'lib/spell/compact-dict.js', 'dict/az-compact.txt', 'lib/core/protected.js',
       'editor-core.js']) {
       assert.ok(fs.existsSync(path.join(distDir, rel)), `dist-web has ${rel}`);
     }

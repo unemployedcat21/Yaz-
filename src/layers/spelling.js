@@ -150,6 +150,25 @@ function editCandidates(word, dict, tryChars) {
 }
 
 /**
+ * Plain-keyboard digraphs people type for single Azerbaijani letters:
+ * "gorushdum" (sh = ş), "chay" (ch = ç), "agha" (gh = ğ). Generate the
+ * collapsed variants (bounded) so restoration can then do its exact work.
+ */
+export function digraphVariants(word) {
+  const pairs = [['sh', 'ş'], ['ch', 'ç'], ['gh', 'ğ']];
+  let variants = [word];
+  for (const [plain, real] of pairs) {
+    const next = [];
+    for (const v of variants) {
+      next.push(v);
+      if (v.includes(plain)) next.push(v.split(plain).join(real));
+    }
+    variants = [...new Set(next)].slice(0, 8);
+  }
+  return variants.filter((v) => v !== word);
+}
+
+/**
  * Rank suggestions for one unknown word.
  * @returns {{suggestions:string[], confidence:number, reason:'restore'|'typo'|'none'}}
  */
@@ -171,6 +190,25 @@ function suggestFor(word, dict, tryChars) {
         reason: 'restore',
       };
       return cacheSet(key, result);
+    }
+  }
+
+  // 1b. digraph typing ("gorushdum"): collapse sh/ch/gh, then restore.
+  if (isPlainTyped(lower)) {
+    const found = new Map();
+    for (const variant of digraphVariants(lower)) {
+      if (dict.knows(variant)) found.set(variant, dict.freqOf(variant));
+      for (const m of restoreMatches(variant, dict, { limit: 4 })) {
+        if (!found.has(m.word)) found.set(m.word, m.freq);
+      }
+    }
+    if (found.size) {
+      const ranked = [...found.entries()].sort((a, b) => b[1] - a[1]);
+      return cacheSet(key, {
+        suggestions: ranked.slice(0, 4).map(([w]) => matchCaseOf(word, w)),
+        confidence: ranked.length === 1 ? 0.88 : 0.72,
+        reason: 'restore',
+      });
     }
   }
 

@@ -20,6 +20,8 @@ npm-debug.log*
 # Generated web/PWA/Android build output (scripts/build-web.mjs, Capacitor)
 /public/icons/*.png
 /public/lib/
+/public/dict/
+/dict/orfo-headwords.txt
 /dist-web/
 /android/
 /ios/

@@ -6,9 +6,15 @@
 //
 //   public/icons/*.png   PWA / launcher icons, drawn pixel by pixel and
 //                        encoded with node:zlib — no image libraries.
-//   public/lib/**        the pure-JS client checker (rules-only offline
-//                        fallback) copied from src/ with the same relative
-//                        layout, so its imports resolve in the browser.
+//   public/lib/**        the pure-JS client checker (on-device spelling +
+//                        punctuation + style) copied from src/ with the same
+//                        relative layout, so its imports resolve in the browser.
+//   public/dict/az-compact.txt
+//                        compact on-device dictionary (front-coded, <1 MB)
+//                        generated from dict/az-wordfreq.tsv + core-words,
+//                        plus the LocalDoc orfoqrafiya headwords when the
+//                        cached download is present (CI fetches it; a local
+//                        build without it warns and uses committed data).
 //   dist-web/**          the complete static site Capacitor packages as
 //                        the Android app (webDir in capacitor.config.json).
 //
@@ -19,6 +25,7 @@ import path from 'node:path';
 import process from 'node:process';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { encodeCompactDictionary, compactKey } from '../src/spell/compact-dict.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -31,7 +38,17 @@ export const CLIENT_MODULES = [
   'core/protected.js',
   'layers/rules.js',
   'layers/style.js',
+  'layers/spelling.js',
+  'spell/restore.js',
+  'spell/morphology.js',
+  'spell/compact-dict.js',
 ];
+
+/** Generated compact dictionary asset, relative to public/. */
+export const COMPACT_DICT_REL = 'dict/az-compact.txt';
+const ORFO_PARQUET = 'dict/az.source-spelling2021.parquet';
+const ORFO_HEADWORDS = 'dict/orfo-headwords.txt';
+const ORFO_URL = 'https://huggingface.co/datasets/LocalDoc/azerbaijani_spelling_dictionary_2021/resolve/main/data/train-00000-of-00001.parquet';
 
 // ---------------------------------------------------------------- PNG icons
 // Minimal PNG encoder: 8-bit RGBA, filter-none rows, zlib deflate.
@@ -150,6 +167,122 @@ export const ICONS = [
   { file: 'ic_launcher-192.png', size: 192 },
 ];
 
+// ------------------------------------------------------- compact dictionary
+
+const AZ_LETTERS = new Set('abcçdeəfgğhxıijkqlmnoöprsştuüvyz');
+const HOMOGLYPHS = {
+  а: 'a', е: 'e', о: 'o', р: 'p', с: 's', у: 'u', х: 'x', к: 'k', м: 'm',
+  т: 't', н: 'n', в: 'v', д: 'd', л: 'l', и: 'i', й: 'y', ј: 'j', һ: 'h',
+  ә: 'ə', ғ: 'ğ', ң: 'n', ө: 'ö', ұ: 'u', ү: 'ü', җ: 'j',
+};
+
+/** Clean one candidate word for the compact dictionary, or null. */
+function canonicalCompact(raw) {
+  if (typeof raw !== 'string') return null;
+  let w = compactKey([...raw.trim()].map((ch) => HOMOGLYPHS[ch] ?? ch).join(''));
+  w = w.replace(/^[-']+|[-']+$/g, '').replace(/-{2,}/g, '-');
+  if (w.length < 2 || w.length > 40) return null;
+  for (const ch of w) {
+    if (ch === '-' || ch === "'") continue;
+    if (!AZ_LETTERS.has(ch)) return null;
+  }
+  return w;
+}
+
+function readLinesIfExists(file) {
+  try {
+    return fs.readFileSync(file, 'utf8').split('\n');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build the compact dictionary text from committed data (+ cached
+ * orfoqrafiya headwords when present). Pure/sync and exported for tests.
+ * @returns {{text:string, words:number, sources:string[], orfo:boolean}}
+ */
+export function buildCompactDictionary({ root = ROOT } = {}) {
+  const entries = new Map(); // word -> freq
+  const sources = [];
+  const add = (raw, freq = 0) => {
+    const w = canonicalCompact(raw);
+    if (!w) return;
+    if (!entries.has(w) || freq > entries.get(w)) entries.set(w, freq);
+  };
+
+  const freqLines = readLinesIfExists(path.join(root, 'dict/az-wordfreq.tsv'));
+  if (freqLines) {
+    sources.push('az-wordfreq.tsv (LocalDoc frequency, MIT)');
+    for (const line of freqLines) {
+      if (!line || line.startsWith('#')) continue;
+      const [w, f] = line.split('\t');
+      add(w, Number(f) || 0);
+    }
+  }
+  const coreLines = readLinesIfExists(path.join(root, 'dict/core-words.txt'));
+  if (coreLines) {
+    sources.push('core-words.txt');
+    for (const line of coreLines) {
+      const w = line.trim();
+      if (w && !w.startsWith('#')) add(w, 0);
+    }
+  }
+  const orfoLines = readLinesIfExists(path.join(root, ORFO_HEADWORDS));
+  const orfo = Boolean(orfoLines && orfoLines.some((l) => l.trim()));
+  if (orfo) {
+    sources.push('orfoqrafiya 2021 headwords (LocalDoc, MIT packaging)');
+    for (const line of orfoLines) {
+      const w = line.trim();
+      if (w && !w.startsWith('#')) add(w, 0);
+    }
+  }
+
+  const text = encodeCompactDictionary(entries, { source: sources.join(' + ') || 'none' });
+  return { text, words: entries.size, sources, orfo };
+}
+
+/**
+ * Make sure the orfoqrafiya headwords cache exists. Downloads the LocalDoc
+ * parquet (documented dataset, MIT packaging — no scraping) and extracts
+ * headwords to a gitignored text cache. Only attempted in CI or when
+ * YAZI_FETCH_ORFO=1, so a local `npm start` never blocks on the network;
+ * any failure warns and the build falls back to committed data.
+ */
+export async function ensureOrfoHeadwords({ root = ROOT, log = console.log } = {}) {
+  const cachePath = path.join(root, ORFO_HEADWORDS);
+  if (fs.existsSync(cachePath) && fs.statSync(cachePath).size > 0) return true;
+  const mayFetch = process.env.CI === 'true' || process.env.YAZI_FETCH_ORFO === '1';
+  if (!mayFetch) {
+    log('build:web — orfoqrafiya headwords cache yoxdur; kompakt lüğət yalnız committed data ilə qurulur (CI-da avtomatik endirilir, lokal üçün YAZI_FETCH_ORFO=1).');
+    return false;
+  }
+  try {
+    const parquetPath = path.join(root, ORFO_PARQUET);
+    if (!fs.existsSync(parquetPath) || fs.statSync(parquetPath).size === 0) {
+      const res = await fetch(ORFO_URL, {
+        headers: { 'user-agent': 'Yazi/1.0 compact dictionary build' },
+        signal: AbortSignal.timeout(60000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      fs.mkdirSync(path.dirname(parquetPath), { recursive: true });
+      fs.writeFileSync(parquetPath, Buffer.from(await res.arrayBuffer()));
+    }
+    const { parquetReadObjects } = await import('hyparquet');
+    const buf = fs.readFileSync(parquetPath);
+    const rows = await parquetReadObjects({
+      file: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    });
+    const words = rows.map((r) => r.words).filter((w) => typeof w === 'string');
+    fs.writeFileSync(cachePath, `${words.join('\n')}\n`, 'utf8');
+    log(`build:web — orfoqrafiya headwords: ${words.length} söz cache-ləndi`);
+    return true;
+  } catch (err) {
+    log(`build:web — orfoqrafiya headwords endirilə bilmədi (${err.message}); committed data ilə davam olunur.`);
+    return false;
+  }
+}
+
 // ------------------------------------------------------------------- build
 
 function copyTree(from, to) {
@@ -184,14 +317,28 @@ export function buildWeb({
     fs.copyFileSync(path.join(root, 'src', rel), dst);
   }
 
+  const dict = buildCompactDictionary({ root });
+  const dictDst = path.join(publicDir, COMPACT_DICT_REL);
+  fs.mkdirSync(path.dirname(dictDst), { recursive: true });
+  fs.writeFileSync(dictDst, dict.text, 'utf8');
+
   fs.rmSync(distDir, { recursive: true, force: true });
   copyTree(publicDir, distDir);
-  return { icons: ICONS.length, modules: CLIENT_MODULES.length, distDir };
+  return {
+    icons: ICONS.length,
+    modules: CLIENT_MODULES.length,
+    distDir,
+    dictWords: dict.words,
+    dictBytes: Buffer.byteLength(dict.text, 'utf8'),
+    dictOrfo: dict.orfo,
+  };
 }
 
 const isMain = process.argv[1]
   && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const { icons, modules } = buildWeb();
+  await ensureOrfoHeadwords();
+  const { icons, modules, dictWords, dictBytes, dictOrfo } = buildWeb();
   console.log(`build:web — ${icons} icons, ${modules} client modules, dist-web/ assembled`);
+  console.log(`build:web — compact dictionary: ${dictWords} words, ${(dictBytes / 1024).toFixed(0)} KB${dictOrfo ? ' (orfoqrafiya headwords daxil)' : ' (orfoqrafiya headwords olmadan)'}`);
 }

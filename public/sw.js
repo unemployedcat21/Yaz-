@@ -1,15 +1,15 @@
 // Yazı service worker — offline app shell only.
 //
 // What it does: caches the static shell (page, styles, UI logic, the
-// rules-only client checker and its modules, manifest, icons) so the
-// installed PWA opens with no network and can still check punctuation.
+// on-device client checker and its modules, the compact dictionary,
+// manifest, icons) so the installed PWA opens with no network and still
+// checks spelling + punctuation + style on-device.
 // What it never does: cache /api/* (check results and AZLEKS answers are
-// live data) or any non-GET request. Full spelling + AZLEKS need the
-// server; the UI says so when it is unreachable.
+// live data) or any non-GET request. Only AZLEKS needs the server.
 
 'use strict';
 
-const CACHE = 'yazi-shell-v2';
+const CACHE = 'yazi-shell-v3';
 const SHELL = [
   './',
   './index.html',
@@ -26,6 +26,11 @@ const SHELL = [
   './lib/core/protected.js',
   './lib/layers/rules.js',
   './lib/layers/style.js',
+  './lib/layers/spelling.js',
+  './lib/spell/restore.js',
+  './lib/spell/morphology.js',
+  './lib/spell/compact-dict.js',
+  './dict/az-compact.txt',
   './editor-core.js',
 ];
 

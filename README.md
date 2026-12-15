@@ -152,12 +152,25 @@ sent to AZLEKS in the background and the list updates when it answers:
 
 ### Platforms: Windows + Android first
 
-One codebase, no Electron, no native build tools on the laptop. The
-honest split everywhere: **full check (spelling + rules + AZLEKS) needs
-the Node server; without it, the installed app still runs the strict
-punctuation + style rules on-device** and the UI says plainly that spelling and
-AZLEKS were not checked. Spelling is never faked offline — the wordlist
-is too big to ship in the shell today.
+One codebase, no Electron, no native build tools on the laptop.
+**Spelling now works fully offline on-device**: `build:web` generates a
+compact front-coded dictionary (`public/dict/az-compact.txt`, generated,
+gitignored) from the committed frequency list + core words, plus the
+83,829 orfoqrafiya 2021 headwords (LocalDoc dataset, MIT packaging; CI
+downloads it, a local build uses the cache or warns and falls back to
+committed data). With headwords that is ~151k forms in ~0.9 MB
+(~0.36 MB gzipped); without them ~80k forms in ~0.45 MB. The shell
+lazy-loads it once, the service worker caches it, and the same spelling
+layer as the server runs against it — character restoration (including
+`sh`/`ch`/`gh` digraph typing), frequency-ranked edit-distance
+suggestions, morphology rescue, name protection, and a personal
+dictionary in `localStorage` (popover → «Lüğətə əlavə et»). The honest
+limit vs the server: the compact list is ~151k forms, not the full
+1.74M-form wordlist, so rare inflected forms the server knows may be
+flagged on-device (morphology rescue and the personal dictionary cover
+most of that gap). **Only AZLEKS still needs the server/network**, and
+the UI says so; if the dictionary asset ever fails to load, the check
+degrades to punctuation + style and says that instead.
 
 **Windows (the target laptop).** Two ways, both free:
 1. Local server: `npm install`, `npm run build:dict` once, `npm start`,
@@ -165,9 +178,9 @@ is too big to ship in the shell today.
 2. Install as an app: in Edge or Chrome, use the install icon in the
    address bar (or ⋯/⋮ menu → Apps → *Install this site as an app*), or
    the **Quraşdır** button in the UI when the browser offers it. The PWA
-   opens in its own window, caches the shell for offline opening, and
-   falls back to on-device punctuation + style rules when the server is not
-   running. Note: browsers only offer PWA install from `localhost` or
+   opens in its own window, caches the shell + compact dictionary for
+   offline opening, and falls back to the full on-device check
+   (spelling + punctuation + style) when the server is not running. Note: browsers only offer PWA install from `localhost` or
    HTTPS, so install it while the local server is up.
 
 **Android.** `.github/workflows/android.yml` builds a **debug APK** in
@@ -179,9 +192,9 @@ artifact. Download the artifact, unzip, and sideload `app-debug.apk`
 (Android will ask to allow installs from that source). This is a
 debug-signed sideload build, **not** a Play Store release — that needs a
 signing keystore and a paid developer account. The APK bundles the same
-web UI; with no server reachable it does the on-device punctuation + style check
-and autosaves locally. Pointing it at a home server for full spelling is
-future work. Android Chrome can also install the PWA directly (⋮ →
+web UI plus the compact dictionary; with no server reachable it does
+the full on-device check (spelling + punctuation + style) and autosaves
+locally — no server needed for spelling anymore. Android Chrome can also install the PWA directly (⋮ →
 *Install app*), same offline behaviour.
 
 **Mac / iOS / others, later.** The PWA already installs on macOS
@@ -279,7 +292,7 @@ consumes them yet beyond the spelling layer.
   default to `suggestion`, never `error`, and only cover safe cases
   (conjunctions and sentence openers), not full Azerbaijani comma grammar.
 - The installed PWA / Android APK without a reachable server checks
-  punctuation + deterministic style only. Full spelling + AZLEKS need the
+  punctuation + deterministic style and compact-dictionary spelling. Only AZLEKS needs the
   Node server.
 - The editor's highlight backdrop mirrors the textarea's font metrics;
   exotic browser zoom/font substitution could misalign underlines by a
@@ -298,7 +311,7 @@ Dictionary data keeps its own licenses (MPL-2.0 / MIT, see
 ## Development
 
 ```bash
-npm test                          # 119 tests, no network (AZLEKS mocked)
+npm test                          # 125 tests, no network (AZLEKS mocked)
 npm run build:dict                # (re)build the word list
 npm run build:dict -- --offline   # rebuild from cached downloads
 npm run build:web                 # PWA icons + client checker + dist-web/

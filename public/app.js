@@ -10,9 +10,11 @@
 //     replies (text changed meanwhile) are discarded.
 //   * Colours: red spelling, yellow punctuation/grammar, blue style,
 //     purple clarity. Grandpa mode: big font, red + yellow only.
-//   * No server (PWA offline / Android shell): punctuation + style rules
-//     run on-device via lib/client-check.js and the UI says plainly that
-//     spelling/AZLEKS were not checked. Nothing is faked.
+//   * No server (PWA offline / Android shell): spelling + punctuation +
+//     style run on-device via lib/client-check.js with the compact
+//     dictionary (dict/az-compact.txt, lazy-loaded once, SW-cached).
+//     Only AZLEKS needs the server; if the dictionary asset fails to
+//     load, the UI says plainly that spelling was not checked.
 
 import {
   acceptAllSafe,
@@ -46,12 +48,13 @@ const els = {
   popoverFrom: $('popover-from'), popoverArrow: $('popover-arrow'),
   popoverTo: $('popover-to'), popoverWhy: $('popover-why'),
   popoverAlts: $('popover-alts'), popoverFix: $('popover-fix'),
-  popoverIgnore: $('popover-ignore'),
+  popoverIgnore: $('popover-ignore'), popoverAdd: $('popover-add'),
 };
 
 const STORAGE_KEY = 'yazi-text-v1';
 const TOGGLE_KEY = 'yazi-azleks-v1';
 const GRANDPA_KEY = 'yazi-grandpa-v1';
+const PERSONAL_KEY = 'yazi-personal-v1';
 const DEBOUNCE_MS = 750;
 
 let issues = []; // all issues for checkedText, ignored ones filtered out
@@ -61,6 +64,9 @@ let ignoredKeys = new Set();
 let checkToken = 0;
 let debounceTimer = null;
 let offlineMode = false;
+let offlineSpelling = false; // compact dictionary loaded and used
+let dictPromise = null; // lazy one-time dictionary load
+let personalWords = new Set(); // user's own words, never flagged
 
 const grandpa = () => els.grandpa.checked;
 const visible = () => visibleIssues(issues, { grandpa: grandpa() });
@@ -175,6 +181,13 @@ function renderPanel() {
   els.panelGroups.replaceChildren(...groups);
 }
 
+function offlineNote() {
+  if (!offlineMode) return '';
+  return offlineSpelling
+    ? ' (Server yoxdur — yoxlama bu cihazda aparıldı, yalnız AZLEKS yoxlanılmadı.)'
+    : ' (Server yoxdur — lüğət yüklənmədi, yazılış və AZLEKS yoxlanılmadı.)';
+}
+
 function renderMessage(note) {
   if (note !== undefined) {
     els.message.textContent = note;
@@ -187,11 +200,11 @@ function renderMessage(note) {
     els.message.textContent = 'Yoxlanılır…';
   } else if (count === 0) {
     els.message.textContent = offlineMode
-      ? 'Durğu və üslubda səhv tapılmadı. (Server yoxdur — yazılış və AZLEKS yoxlanılmadı.)'
+      ? `Səhv tapılmadı.${offlineNote()}`
       : 'Səhv tapılmadı. Əla yazmısınız! 🎉';
   } else {
     els.message.textContent = `${count} təklif tapıldı. Xətlənmiş sözə basın və ya sağdakı dairəni açın.`
-      + (offlineMode ? ' (Server yoxdur — yazılış və AZLEKS yoxlanılmadı.)' : '');
+      + offlineNote();
   }
 }
 
@@ -224,6 +237,7 @@ function openPopover(visibleIndex, anchor = null) {
     : '';
   els.popoverWhy.textContent = issue.explanation_az;
   els.popoverFix.hidden = !hasFix;
+  els.popoverAdd.hidden = issue.type !== 'spelling';
   els.popoverFix.textContent = issue.type === 'style' ? 'Belə yaz' : 'Düzəlt';
 
   const alts = (issue.suggestions || []).filter((s) => s !== issue.replacement);
@@ -288,6 +302,27 @@ function fixActive(replacement) {
   scheduleCheck(350); // re-check the neighbourhood soon after a fix
 }
 
+function addActiveToDictionary() {
+  const issue = visible()[activeVisible];
+  if (!issue || issue.type !== 'spelling') return;
+  personalWords.add(issue.original.toLocaleLowerCase('az'));
+  try {
+    localStorage.setItem(PERSONAL_KEY, JSON.stringify([...personalWords]));
+  } catch { /* private mode: word lasts for this session only */ }
+  issues = issues.filter((other) => other !== issue);
+  activeVisible = -1;
+  closePopover();
+  renderAll(`“${issue.original}” şəxsi lüğətə əlavə olundu, bir daha xətlənməyəcək.`);
+  scheduleCheck(250);
+}
+
+/** Drop spelling issues for words the user added to their dictionary. */
+function filterPersonal(list) {
+  if (!personalWords.size) return list;
+  return list.filter((issue) => issue.type !== 'spelling'
+    || !personalWords.has(issue.original.toLocaleLowerCase('az')));
+}
+
 function ignoreActive() {
   const issue = visible()[activeVisible];
   if (!issue) return;
@@ -310,7 +345,7 @@ async function enrich(text, localIssues, token) {
     const data = await res.json();
     if (token !== checkToken || els.text.value !== text) return; // stale
     if (data.enriched > 0) {
-      issues = filterIgnored(text, data.issues, ignoredKeys);
+      issues = filterPersonal(filterIgnored(text, data.issues, ignoredKeys));
       activeVisible = -1;
       closePopover();
       renderAll(`AZLEKS lüğəti ${data.enriched} sözə əlavə baxdı. Cəmi ${visible().length} təklif var.`);
@@ -350,7 +385,7 @@ async function runCheck() {
         Math.min(caret, data.text.length), Math.min(caret, data.text.length));
     }
     checkedText = data.text;
-    issues = filterIgnored(data.text, data.issues, ignoredKeys);
+    issues = filterPersonal(filterIgnored(data.text, data.issues, ignoredKeys));
     activeVisible = -1;
     if (data.dictionary?.degraded) els.warning.hidden = false;
     renderAll(); // local result first — never wait for AZLEKS
@@ -359,15 +394,35 @@ async function runCheck() {
     }
   } catch {
     if (token !== checkToken || els.text.value !== text) return;
-    // No server: punctuation + style on-device, labelled honestly.
+    // No server: spelling + punctuation + style on-device with the
+    // compact dictionary, labelled honestly. The dictionary asset is
+    // lazy-loaded once (~0.5 MB, service-worker cached afterwards);
+    // while it loads we say so, and if it fails we degrade to
+    // punctuation + style and say that too.
     try {
-      const { checkRulesOnly } = await import('./lib/client-check.js');
+      const { checkOnDevice } = await import('./lib/client-check.js');
+      if (!dictPromise) {
+        renderMessage('Lüğət yüklənir, yazılış da bu cihazda yoxlanılacaq…');
+        dictPromise = (async () => {
+          const [{ CompactDictionary }] = await Promise.all([
+            import('./lib/spell/compact-dict.js'),
+          ]);
+          const res = await fetch('./dict/az-compact.txt');
+          if (!res.ok) throw new Error(`dict ${res.status}`);
+          const dict = new CompactDictionary(await res.text());
+          if (dict.size === 0) throw new Error('dict empty');
+          return dict;
+        })().catch(() => null);
+      }
+      const dictionary = await dictPromise;
+      if (!dictionary) dictPromise = null; // allow a retry on the next check
       if (token !== checkToken || els.text.value !== text) return;
-      const data = checkRulesOnly(text);
+      const data = checkOnDevice(text, { dictionary, personalWords });
       offlineMode = true;
+      offlineSpelling = data.mode === 'on-device';
       if (data.text !== text) els.text.value = data.text;
       checkedText = data.text;
-      issues = filterIgnored(data.text, data.issues, ignoredKeys);
+      issues = filterPersonal(filterIgnored(data.text, data.issues, ignoredKeys));
       activeVisible = -1;
       renderAll();
     } catch {
@@ -465,6 +520,7 @@ els.popoverFix.addEventListener('click', () => {
   if (issue) fixActive(issue.replacement);
 });
 els.popoverIgnore.addEventListener('click', ignoreActive);
+els.popoverAdd.addEventListener('click', addActiveToDictionary);
 els.popoverClose.addEventListener('click', closePopover);
 
 document.addEventListener('keydown', (event) => {
@@ -498,7 +554,7 @@ async function loadStatus() {
       els.azleks.disabled = true;
     }
   } catch {
-    els.status.textContent = 'Serverə qoşulmaq olmadı — durğu və üslub bu cihazda yoxlanılır';
+    els.status.textContent = 'Serverə qoşulmaq olmadı — yazılış, durğu və üslub bu cihazda yoxlanılır';
     els.azleks.checked = false;
     els.azleks.disabled = true;
   }
@@ -510,6 +566,7 @@ function restore() {
     const toggle = localStorage.getItem(TOGGLE_KEY);
     if (toggle !== null) els.azleks.checked = toggle === '1';
     els.grandpa.checked = localStorage.getItem(GRANDPA_KEY) === '1';
+    personalWords = new Set(JSON.parse(localStorage.getItem(PERSONAL_KEY) || '[]'));
   } catch { /* private mode etc. — start empty */ }
   document.body.classList.toggle('grandpa', grandpa());
   refreshMeta();
