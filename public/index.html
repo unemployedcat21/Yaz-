@@ -39,13 +39,29 @@
     <code>npm run build:dict</code> əmrini işlədin.
   </div>
 
-  <label class="text-label" for="text">Mətninizi bura yazın və ya yapışdırın</label>
-  <textarea id="text" rows="14" spellcheck="false"
-    placeholder="Məsələn: Salam , dünya.bu gün hava çox gözəldir"></textarea>
+  <div class="editor-head">
+    <label class="text-label" for="text">Mətninizi yazın — səhvlər özü altından xətlənəcək</label>
+    <ul class="legend" aria-label="Rənglərin mənası">
+      <li><span class="dot red" aria-hidden="true"></span>Yazılış</li>
+      <li><span class="dot yellow" aria-hidden="true"></span>Durğu</li>
+      <li><span class="dot blue" aria-hidden="true"></span>Üslub</li>
+      <li><span class="dot purple" aria-hidden="true"></span>Aydınlıq</li>
+    </ul>
+  </div>
+
+  <div class="editor" id="editor">
+    <div class="backdrop" id="backdrop" aria-hidden="true"><div class="backdrop-inner" id="backdrop-inner"></div></div>
+    <textarea id="text" rows="14" spellcheck="false" autocomplete="off"
+      aria-label="Yoxlanacaq mətn"
+      placeholder="Məsələn: Salam , dünya.bu gün hava çox gözəldir"></textarea>
+  </div>
 
   <div class="toolbar">
-    <button id="check" class="primary" type="button">Yoxla</button>
-    <button id="accept-all" type="button" hidden>Hamısını qəbul et</button>
+    <button id="recheck" type="button">Yenidən yoxla</button>
+    <label class="toggle">
+      <input id="grandpa" type="checkbox">
+      Böyük hərflər (sadə rejim)
+    </label>
     <label class="toggle">
       <input id="azleks" type="checkbox" checked>
       AZLEKS lüğəti ilə də yoxla
@@ -55,8 +71,49 @@
   </div>
 
   <p id="message" class="message" role="status" aria-live="polite"></p>
-  <section id="issues" aria-label="Tapılan səhvlər"></section>
 </main>
-<script src="app.js"></script>
+
+<button id="bubble" class="bubble" type="button"
+  aria-label="Tapılan təklifləri göstər" aria-haspopup="true" aria-expanded="false">
+  <span class="bubble-letter" aria-hidden="true">Y</span>
+  <span id="bubble-badge" class="bubble-badge" hidden>0</span>
+</button>
+
+<aside id="panel" class="panel" hidden aria-label="Tapılan təkliflər">
+  <div class="panel-head">
+    <h2 id="panel-title">Təkliflər</h2>
+    <button id="panel-close" type="button" aria-label="Paneli bağla">✕</button>
+  </div>
+  <div class="panel-actions">
+    <button id="accept-all" type="button">Təhlükəsiz səhvləri düzəlt</button>
+    <span class="panel-nav">
+      <button id="prev-issue" type="button" aria-label="Əvvəlki təklif">↑</button>
+      <button id="next-issue" type="button" aria-label="Növbəti təklif">↓</button>
+    </span>
+  </div>
+  <p id="panel-empty" class="panel-empty" hidden>Səhv tapılmadı. Əla yazmısınız! 🎉</p>
+  <div id="panel-groups"></div>
+</aside>
+
+<div id="popover" class="popover" hidden role="dialog" aria-label="Düzəliş təklifi">
+  <div class="popover-head">
+    <span id="popover-dot" class="dot red" aria-hidden="true"></span>
+    <strong id="popover-title">Təklif</strong>
+    <button id="popover-close" type="button" aria-label="Bağla">✕</button>
+  </div>
+  <p class="change">
+    <span id="popover-from" class="from"></span>
+    <span id="popover-arrow" class="arrow">→</span>
+    <span id="popover-to" class="to"></span>
+  </p>
+  <p id="popover-why" class="why"></p>
+  <p id="popover-alts" class="alts"></p>
+  <div class="actions">
+    <button id="popover-fix" class="accept" type="button">Düzəlt</button>
+    <button id="popover-ignore" type="button">Rədd et</button>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
 </body>
 </html>

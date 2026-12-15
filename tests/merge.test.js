@@ -101,7 +101,7 @@ test('countByType counts each type', () => {
     ],
     { text },
   );
-  assert.deepEqual(countByType(merged), { spelling: 1, grammar: 0, punctuation: 0, style: 1 });
+  assert.deepEqual(countByType(merged), { spelling: 1, grammar: 0, punctuation: 0, style: 1, clarity: 0 });
 });
 
 test('filterIssues honours hidden and ignored types', () => {

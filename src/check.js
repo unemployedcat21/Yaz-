@@ -2,7 +2,7 @@
 //
 // The check pipeline, split in two on purpose:
 //
-//   checkLocal(text)  — synchronous, offline, instant. Spelling + rules,
+//   checkLocal(text)  — synchronous, offline, instant. Spelling + rules + style,
 //                       merged. This is what the UI renders immediately.
 //   enrich(text, issues) — async second opinion from a provider
 //                       (AZLEKS today, a local model tomorrow). Runs in
@@ -13,6 +13,7 @@ import { nfc } from './core/unicode.js';
 import { mergeIssues, countByType } from './core/merge.js';
 import { checkSpelling } from './layers/spelling.js';
 import { checkRules } from './layers/rules.js';
+import { checkStyle } from './layers/style.js';
 import { enrichIssues, enrichmentCandidates } from './enrich/enrich.js';
 
 /**
@@ -31,7 +32,8 @@ export function createChecker(deps = {}) {
     const text = nfc(String(rawText ?? ''));
     const spelling = checkSpelling(text, { wordlist, personal, tryChars });
     const rules = checkRules(text, { rules: config.rules });
-    const issues = mergeIssues([...spelling, ...rules], { text });
+    const style = checkStyle(text, { style: config.style });
+    const issues = mergeIssues([...spelling, ...rules, ...style], { text });
     return {
       text,
       issues,

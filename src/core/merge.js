@@ -22,6 +22,7 @@ const TYPE_RANK = {
   grammar: 1,
   punctuation: 2,
   style: 3,
+  clarity: 4,
 };
 
 function rankOf(issue) {
@@ -78,7 +79,11 @@ export function mergeIssues(issues, options = {}) {
   const ordered = [...candidates].sort(compareRank);
   const kept = [];
   for (const issue of ordered) {
-    const clash = kept.find((k) => spansOverlap(k, issue));
+    // Clarity spans a whole sentence, so it may coexist with the small
+    // fixes inside it (the editor renders both underlines). Two clarity
+    // issues still clash with each other.
+    const clash = kept.find((k) => spansOverlap(k, issue)
+      && (k.type === 'clarity') === (issue.type === 'clarity'));
     if (clash) continue;
     kept.push(issue);
   }
@@ -90,7 +95,7 @@ export function mergeIssues(issues, options = {}) {
 
 /** Counts per type for the UI counters. */
 export function countByType(issues) {
-  const counts = { spelling: 0, grammar: 0, punctuation: 0, style: 0 };
+  const counts = { spelling: 0, grammar: 0, punctuation: 0, style: 0, clarity: 0 };
   for (const issue of issues) {
     if (counts[issue.type] !== undefined) counts[issue.type] += 1;
   }

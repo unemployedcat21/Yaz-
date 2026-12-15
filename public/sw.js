@@ -9,7 +9,7 @@
 
 'use strict';
 
-const CACHE = 'yazi-shell-v1';
+const CACHE = 'yazi-shell-v2';
 const SHELL = [
   './',
   './index.html',
@@ -25,6 +25,8 @@ const SHELL = [
   './lib/core/merge.js',
   './lib/core/protected.js',
   './lib/layers/rules.js',
+  './lib/layers/style.js',
+  './editor-core.js',
 ];
 
 self.addEventListener('install', (event) => {

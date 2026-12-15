@@ -7,7 +7,7 @@
 //   original,                   // exact substring inside [start, end)
 //   suggestions: string[],      // ranked, best first
 //   replacement,                // what "click to fix" applies ('' = delete)
-//   type,                       // spelling | grammar | punctuation | style
+//   type,                       // spelling | grammar | punctuation | style | clarity
 //   severity,                   // error | suggestion
 //   explanation_az,             // short Azerbaijani explanation
 //   source,                     // which layer produced it
@@ -19,18 +19,20 @@
 
 import { nfc, azLower, squashWhitespace } from './unicode.js';
 
-export const ISSUE_TYPES = Object.freeze(['spelling', 'grammar', 'punctuation', 'style']);
+export const ISSUE_TYPES = Object.freeze(['spelling', 'grammar', 'punctuation', 'style', 'clarity']);
 export const SEVERITIES = Object.freeze(['error', 'suggestion']);
 
 /** Suggestions below this confidence get a "not sure" label in the UI. */
 export const LOW_CONFIDENCE_THRESHOLD = 0.6;
 
-/** Display grouping: red (spelling+grammar), orange (punctuation), blue (style). */
+/** Grammarly-style colours: red spelling, yellow punctuation/grammar,
+ * blue style ("sound better"), purple clarity. */
 export const TYPE_COLOR = Object.freeze({
   spelling: 'red',
-  grammar: 'red',
-  punctuation: 'orange',
+  grammar: 'yellow',
+  punctuation: 'yellow',
   style: 'blue',
+  clarity: 'purple',
 });
 
 export class IssueError extends Error {
@@ -167,6 +169,7 @@ export function issueLabel(issue) {
     grammar: 'Qrammatika',
     punctuation: 'Durğu işarəsi',
     style: 'Üslub',
+    clarity: 'Aydınlıq',
   }[issue.type] ?? issue.type;
   const severityLabel = issue.severity === 'error' ? 'səhv' : 'təklif';
   return `${typeLabel} · ${severityLabel}`;

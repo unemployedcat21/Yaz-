@@ -30,6 +30,7 @@ export const CLIENT_MODULES = [
   'core/merge.js',
   'core/protected.js',
   'layers/rules.js',
+  'layers/style.js',
 ];
 
 // ---------------------------------------------------------------- PNG icons
